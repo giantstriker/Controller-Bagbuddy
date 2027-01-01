@@ -6,13 +6,21 @@
 
 英文说明在文末折叠区，点开即可在本页阅读，不用跳到别的文件。
 
-根据截图划分背包格子，热键极快滑动鼠标定位。Windows / Python。
+根据截图划分背包格子，热键极快滑动鼠标定位。**100% 原生 Rust 重写**（零 Python / Pillow / PyInstaller 依赖），同时提供桌面 GUI、可嵌入 Rust SDK、C ABI 动态库与 JSON-RPC 命令行桥接。
 
 ## 项目简介
 
 在背包、仓库、商店这类格子界面上截一张图，把大区框出来，填上列和行。激活之后，方向热键会把鼠标滑到相邻格子上，用来对准，不代替你点击。
 
 坐标按「截图左上角 = 屏幕左上角」换算。全屏或无边框、截图和目标分辨率一致时最准。程序只动光标，不读物品、不注入游戏。
+
+本项目现已完全迁移为 **100% 纯 Rust** 原生实现：
+
+- **零外部运行时**：告别 Python、Tkinter、Pillow 与 PyInstaller，单文件原生 Windows EXE 开箱即用。
+- **极致体积优化**：Release 构建启用 `opt-level = "z"`、`lto = true`、`codegen-units = 1`、`panic = "abort"`、`strip = true`，并将 `egui` / `eframe` / `rfd` 设为可选特性；无头 SDK 模式下零 GUI 依赖。
+- **原生 Win32 穿透覆盖层**：通过原生 GDI / 分层窗口实现全屏置顶、点击穿透辅助线，极低 CPU 与内存占用。
+- **100% 配置兼容**：完全兼容旧版 `configs/*.json`、`active_config.json`、`ui_lang.json`，以及旧根目录 `layouts.json` / `hotkeys.json` 自动迁移。
+- **三大外部集成接口**：既可作为独立桌面工具运行，也能通过 **Rust Crate SDK**、**C ABI DLL（`controller_bagbuddy.dll` + `include/bagbuddy.h`）** 或 **CLI / JSON-RPC 标准输入输出模式** 轻松胶水接入任意第三方软件。
 
 ## 功能特性
 
@@ -21,31 +29,180 @@
 - [x] 多套界面（背包 / 仓库 / 商店），各自分辨率和切换热键
 - [x] 大区按中心位置双向链接，走到边缘可以跨区
 - [x] 特征点识色，屏幕上的界面变了就自动切布局
-- [x] 热键移鼠：短距离多步滑动，最后校正落点
-- [x] 全屏辅助线，当前区绿色、其它区白色，点击穿透
+- [x] 热键移鼠：短距离多步 `SendInput` 滑动，最后 `SetCursorPos` 校正落点
+- [x] 原生 Win32 全屏辅助线，当前区绿色、其它区白色，点击穿透
 - [x] 多份配置，不同游戏分开存
 - [x] 中英文界面切换；语言保存在 `ui_lang.json`（默认中文）
+- [x] 三种外部集成方式：Rust Crate SDK / C ABI DLL / CLI JSON-RPC
 
 ## 环境要求
 
-- Windows 10/11。全局热键和移鼠只在 Windows 上可用
-- 管理员权限。启动时如果还不是管理员，会弹 UAC 再拉起自己；点取消就退出
-- 源码运行：Python 3.9+，[Pillow](https://pypi.org/project/Pillow/)
-- 打包： [PyInstaller](https://pyinstaller.org/)
-
-非 Windows 可以打开界面改框和配置，热键移鼠不可用。
+- **直接使用 EXE**：Windows 10/11（无需安装任何运行时）。桌面 GUI 模式下如需全局热键和游戏窗口移鼠，程序会自动弹出 UAC 申请管理员权限（命令行或 `--no-admin` 可跳过提权）。
+- **源码编译**：[Rust](https://www.rust-lang.org/) 1.80+（stable 工具链）；也可以直接使用 GitHub Actions 云端自动构建产物，无需在本地保留编译缓存。
+- 非 Windows 平台可编译并打开 GUI 编辑器或使用无头 SDK 计算网格与配置，全局热键与系统移鼠为 Windows 专属。
 
 ## 快速开始
 
-1. 打开 [Releases](https://github.com/giantstriker/Controller-Bagbuddy/releases)，下载最新的 `Controller-Bagbuddy-*-win64.zip`，解压出 `Controller-Bagbuddy.exe`。
-2. 运行 EXE，通过 UAC（全局热键需要管理员权限）。
+1. 打开 [Releases](https://github.com/giantstriker/Controller-Bagbuddy/releases) 或仓库的 **Actions → CI & Release**，下载最新的 Windows 构建包，解压出 `Controller-Bagbuddy.exe`（如需 C/C#/Python 胶水集成，包内同时附带 `controller_bagbuddy.dll` 与 `include/bagbuddy.h`）。
+2. 运行 `Controller-Bagbuddy.exe`，通过 UAC（全局热键需要管理员权限）。
 3. **打开截图** 或 **粘贴截图**。尽量截整屏，和游戏分辨率一致。
 4. 在画布空白处拖出一个大区，填 **列**、**行**。
 5. 底栏把分辨率设成游戏分辨率，或点 **用截图尺寸**。
 6. 底栏点 **激活** 旁边的按键块，按下一个不跟游戏冲突的键。方向键默认已是 ←→↑↓。
 7. 点底栏 **激活**（或按刚绑的键），再用方向键把鼠标滑到格子上。
 
-要从源码跑或自己打包，见文末「源码运行」和「打包」。
+要从源码编译或接入自己的软件，见下方「外部软件集成（SDK / C ABI / JSON-RPC）」与「构建与测试」。
+
+## 外部软件集成（SDK / C ABI / JSON-RPC）
+
+Controller Bagbuddy 将网格计算、跨区导航、多配置管理、特征点识色、平滑移鼠与屏幕辅助线完全解耦为无头核心引擎，提供 **3 种集成方式** 供外部软件调用：
+
+### 方式一：Rust Crate SDK（零 GUI 极简依赖）
+
+在你的 `Cargo.toml` 中关闭默认 `gui` 特性，即可零 `egui`/`eframe` 依赖地嵌入 `BagbuddyEngine` 与事件回调 `BagbuddyCallbacks`：
+
+```toml
+[dependencies]
+controller-bagbuddy = { git = "https://github.com/giantstriker/Controller-Bagbuddy", default-features = false }
+```
+
+```rust
+use controller_bagbuddy::{BagbuddyCallbacks, BagbuddyEngine, Layout, Region, StepOutcome};
+use std::sync::Arc;
+
+struct MyHooks;
+
+impl BagbuddyCallbacks for MyHooks {
+    fn on_layout_switched(&self, idx: usize, name: &str) {
+        println!("切换界面: #{idx} {name}");
+    }
+    fn on_cell_moved(&self, region_idx: usize, cell_idx: usize, sx: i32, sy: i32) {
+        println!("大区 {region_idx} 格 {cell_idx} -> 屏幕({sx}, {sy})");
+    }
+}
+
+fn main() -> Result<(), String> {
+    // 从配置目录加载，或使用 BagbuddyEngine::from_json(json_str) 纯内存初始化
+    let mut engine = BagbuddyEngine::new(".");
+    engine.set_callbacks(Some(Arc::new(MyHooks)));
+
+    // 查询或修改布局/大区/跨区链接
+    let _ = engine.switch_layout(0);
+    engine.set_image_size(Some((1920, 1080)));
+    engine.set_cross_region(true);
+
+    // 计算当前格屏幕坐标并向右步进一格（mouse_on 为 false 时仅计算不移动真实鼠标）
+    if let Some((x, y)) = engine.current_screen_point() {
+        println!("当前落点: ({x}, {y})");
+    }
+    match engine.step(1, 0) {
+        StepOutcome::Moved { region_idx, cell_index, switched_region } => {
+            println!("步进完成: region={region_idx}, cell={cell_index}, crossed={switched_region}");
+        }
+        StepOutcome::BlockedAtEdge => println!("到达边缘"),
+        StepOutcome::Empty => println!("当前大区无格子"),
+    }
+
+    // 导出或保存配置
+    let json = engine.export_json()?;
+    println!("导出字节数: {}", json.len());
+    Ok(())
+}
+```
+
+常用方法：`new`、`from_json`、`export_json`、`load_profile`、`save_profile`、`list_profiles`、`layouts`、`current_layout`、`switch_layout`、`add_layout`、`regions`、`current_region`、`select_region`、`add_region`、`link_regions`、`clear_region_links`、`set_cross_region`、`set_global_lock`、`set_image_size`、`current_screen_point`、`step`、`move_to_current`、`set_mouse_active`、`set_overlay`、`detect_layout_once`、`start_workers`、`stop_workers`、`poll_events`、`set_language`、`set_hotkey`。
+
+### 方式二：C ABI / FFI 动态库（C / C++ / C# / Python / Node）
+
+Release 构建会自动生成原生动态库 `controller_bagbuddy.dll` 与配套 C/C++ 头文件 `include/bagbuddy.h`。所有导出函数均内置空指针防护与 `catch_unwind` 异常隔离：
+
+- 生命周期：`bagbuddy_create`、`bagbuddy_create_from_json`、`bagbuddy_destroy`、`bagbuddy_version`
+- 配置读写：`bagbuddy_load_profile`、`bagbuddy_save_profile`、`bagbuddy_export_json`、`bagbuddy_free_string`
+- 布局与大区：`bagbuddy_layout_count`、`bagbuddy_current_layout`、`bagbuddy_switch_layout`、`bagbuddy_region_count`、`bagbuddy_current_region`、`bagbuddy_select_region`
+- 导航与控制：`bagbuddy_set_image_size`、`bagbuddy_set_cross_region`、`bagbuddy_set_mouse_active`、`bagbuddy_set_overlay`、`bagbuddy_step`、`bagbuddy_move_to_current`、`bagbuddy_get_current_point`、`bagbuddy_detect_layout`
+
+C 调用示例：
+
+```c
+#include "bagbuddy.h"
+#include <stdio.h>
+
+int main(void) {
+    BagbuddyHandle *h = bagbuddy_create(".");
+    if (!h) return 1;
+
+    BagbuddyPoint pt = bagbuddy_get_current_point(h);
+    printf("version=%s point=(%d,%d) valid=%u\n", bagbuddy_version(), pt.x, pt.y, pt.valid);
+
+    BagbuddyStepResult step = bagbuddy_step(h, 1, 0);
+    printf("status=%d region=%zu cell=%zu screen=(%d,%d)\n",
+           step.status, step.region_idx, step.cell_index, step.screen_x, step.screen_y);
+
+    char *json = bagbuddy_export_json(h);
+    if (json) {
+        puts(json);
+        bagbuddy_free_string(json);
+    }
+
+    bagbuddy_destroy(h);
+    return 0;
+}
+```
+
+Python `ctypes` 快速胶水示例：
+
+```python
+import ctypes
+
+lib = ctypes.CDLL("./controller_bagbuddy.dll")
+lib.bagbuddy_create.argtypes = [ctypes.c_char_p]
+lib.bagbuddy_create.restype = ctypes.c_void_p
+lib.bagbuddy_destroy.argtypes = [ctypes.c_void_p]
+lib.bagbuddy_version.restype = ctypes.c_char_p
+
+h = lib.bagbuddy_create(b".")
+print("Bagbuddy DLL:", lib.bagbuddy_version().decode())
+lib.bagbuddy_destroy(h)
+```
+
+### 方式三：CLI 与 JSON-RPC 标准输入输出桥接
+
+`Controller-Bagbuddy.exe` 原生支持无头命令行参数，任何支持子进程管道的语言（Python / Node.js / Electron / C# / AutoHotkey 等）都可通过 `--json-rpc` 直接驱动：
+
+```bat
+Controller-Bagbuddy.exe --version
+Controller-Bagbuddy.exe --help
+Controller-Bagbuddy.exe --dump-json --no-admin
+Controller-Bagbuddy.exe --json-rpc --no-admin --app-dir .
+Controller-Bagbuddy.exe --headless --mouse --overlay
+```
+
+`--json-rpc` 采用 **逐行 JSON**（NDJSON）协议：向 `stdin` 写入单行 JSON 请求，立即从 `stdout` 读取单行 JSON 响应（支持可选 `"id"` 字段原样透传）：
+
+```json
+{"cmd":"status","id":1}
+{"cmd":"switch_layout","idx":0,"id":2}
+{"cmd":"select_region","idx":0,"id":3}
+{"cmd":"set_cross_region","on":true,"id":4}
+{"cmd":"set_image_size","width":1920,"height":1080,"id":5}
+{"cmd":"step","dcol":1,"drow":0,"id":6}
+{"cmd":"get_point","id":7}
+{"cmd":"move_to_current","id":8}
+{"cmd":"set_mouse","on":false,"id":9}
+{"cmd":"set_overlay","on":false,"id":10}
+{"cmd":"detect_layout","id":11}
+{"cmd":"list_profiles","id":12}
+{"cmd":"load_profile","name":"default","id":13}
+{"cmd":"save_profile","id":14}
+{"cmd":"export_json","id":15}
+{"cmd":"quit","id":16}
+```
+
+典型响应示例：
+
+```json
+{"cmd":"step","id":6,"ok":true,"outcome":"moved","point":{"valid":true,"x":100,"y":64},"region_idx":0,"cell_index":1,"switched_region":false}
+```
 
 ## 使用说明
 
@@ -133,9 +290,9 @@
 | 朝左/右/上/下一格 | 滑到相邻格 | ← → ↑ ↓ |
 | 上一界面 / 下一界面 | 循环切换界面 | 空 |
 
-`cell_home`（回到当前区第 1 格）、`cell_again`（再滑到当前格）写在配置 JSON 里，底栏没有入口。源码里的快捷键设置窗口当前也没有按钮打开，改键以底栏和 JSON 为准。
+`cell_home`（回到当前区第 1 格）、`cell_again`（再滑到当前格）同样支持通过配置 JSON 或 SDK `set_hotkey` 绑定。
 
-辅助线是全屏置顶的格子线：当前区 `#00e676`，其它区白色。Windows 下点击穿透，一般不会挡住游戏操作。
+辅助线是由原生 Win32 分层窗口绘制的全屏置顶格子线：当前区 `#00e676`，其它区白色。Windows 下原生点击穿透，不会挡住游戏操作。
 
 ## 界面说明
 
@@ -146,12 +303,10 @@
 - **屏幕辅助线**：手动开关全屏格子线
 - **背包界面 / 层级**：列表、新增、复制、删除、界面名。每行右侧是专属切换键和 **色**
 - **当前界面的大区**：列表、新增、复制、删除、大区名、列、行、格子宽高、原点、按格子尺寸重算。每行右侧 **锁定** 只锁这一块；全局锁定开着时这个勾选不可用
-- **跨区域移动**：跨区总开关。文案写的就是：开则有链接跨区、无链接卡边缘；关则环绕
+- **跨区域移动**：跨区总开关。开则有链接跨区、无链接卡边缘；关则环绕
 - **保存** / **复制JSON** / **导出**
 - **配置文件（多游戏）**：下拉选择，**切换配置**、**新建**、**另存为**、**删除**
 - 下面两行绿字 / 灰字是当前格子信息和状态
-
-左侧面板比窗口高时可以滚轮滚动。鼠标停在界面列表或大区列表上时，滚的是那一栏。
 
 ### 画布
 
@@ -173,7 +328,7 @@
 
 - 左侧 **打开截图** / **粘贴截图** 旁有 **中文 / English** 按钮，点击在中文与英文界面之间切换。
 - 选择会立即刷新按钮、列表、热键栏、对话框等可见文案；窗口标题仍为 **Controller Bagbuddy**。
-- 语言保存在程序目录下的 `ui_lang.json`（与 EXE / `code.py` 同级），内容形如 `{"lang": "zh"}` 或 `{"lang": "en"}`。
+- 语言保存在程序目录下的 `ui_lang.json`（与 EXE 同级），内容形如 `{"lang": "zh"}` 或 `{"lang": "en"}`。
 - **默认中文**（`zh`）：文件不存在或内容非法时按中文启动。
 - 配置文件、热键绑定、布局数据不受语言切换影响。
 
@@ -197,13 +352,11 @@
 - **另存为**：把当前内容存成新名字并切过去。同名会问是否覆盖
 - **删除**：至少留一份。删掉当前这份后会切到剩下的第一份
 
-退出窗口时会自动保存当前配置。
-
-名字里的 `\ / : * ? " < > |` 会被换成下划线。
+退出窗口时会自动保存当前配置。名字里的 `\ / : * ? " < > |` 会被换成下划线。
 
 只有 `configs/` 里一个 json 都没有时，才会把旧的根目录 `layouts.json` / `hotkeys.json` 迁进 `configs/default.json`。目录里已经有文件时不会动旧文件。
 
-结构：
+结构（与旧版 100% 兼容）：
 
 ```json
 {
@@ -257,53 +410,64 @@
 | `origin` | `center` 或 `topleft` |
 | `link_*` | 同一界面里目标大区的下标，从 0 计；`null` 为无 |
 | `feature_points[].tol` | 单通道容差，0–255 |
-| `hotkeys` 的值 | Tk 键名小写：`left`、`prior`（PageUp）、`next`（PageDown）、`f10`、`a` |
+| `hotkeys` 的值 | 兼容键名小写：`left`、`prior`（PageUp）、`next`（PageDown）、`f10`、`a` |
 | `cross_region` | 跨区域移动总开关 |
 
-旧字段 `region_left` / `region_right` / `region_up` / `region_down` 读进来后会被清掉，不再参与移鼠。
+旧字段 `region_left` / `region_right` / `region_up` / `region_down` 读进来后会自动迁移并清掉，不再参与移鼠。
 
-## 源码运行
+## 构建与测试
 
-```bat
-pip install pillow
-python code.py
+### 本地 Cargo 命令
+
+```bash
+# 运行桌面 GUI（Release 优化版）
+cargo run --release
+
+# 编译 Release 产物（同时生成 EXE 与 C ABI DLL）
+cargo build --release
+# 产物位置：
+#   target/release/Controller-Bagbuddy.exe
+#   target/release/controller_bagbuddy.dll
+
+# 运行完整单元与集成测试（包含 SDK / FFI / JSON-RPC）
+cargo test
+
+# 验证零 GUI 极简无头 SDK 编译与测试
+cargo test --no-default-features
 ```
 
-同样需要通过 UAC。日常使用优先下 Releases 里的 EXE。
+### GitHub Actions 云端自动构建
 
-## 打包
+仓库已内置 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)，在 `windows-latest` 上自动完成全量构建与测试，**普通用户无需配置 Rust 本地编译环境或保留本地编译缓存**：
 
-在源码目录执行：
-
-```bat
-pyinstaller --noconfirm --clean --onefile --windowed --uac-admin ^
-  --name "Controller Bagbuddy" --icon backpack_tool.ico ^
-  --distpath . --workpath build_tmp --specpath build_tmp code.py
-```
-
-成功后可以删掉 `build_tmp`。正在运行的提权进程会占着 EXE，先退出再打包。如果写不进去，可能生成 `*_更新.exe`，退出程序后再替换。
-
-EXE、`*_更新.exe`、`build_tmp/`、`*.spec` 都在 `.gitignore` 里，不要提交。
+- 每次推送到 `main`、发起 PR 或手动触发 `workflow_dispatch`，自动运行 `cargo test`、`cargo test --no-default-features`、`cargo build --release` 与 CLI 冒烟测试，并上传包含 `Controller-Bagbuddy.exe`、`controller_bagbuddy.dll` 与 `include/bagbuddy.h` 的构建产物。
+- 推送 `v*` 标签（如 `v2.0.0`）时，自动打包 `Controller-Bagbuddy-<tag>-win64.zip` 并发布到 GitHub Releases。
 
 ## 目录结构
 
 | 路径 | 作用 |
 |------|------|
-| `code.py` | 源码 |
-| `backpack_tool.ico` | 窗口和 EXE 图标 |
-| `bagbuddy-icon-256.png` | 文档顶部用的标志 |
-| `bagbuddy-icon-512.png` | 更大一档的标志 |
-| `configs/default.json` | 样例：多区、链接、特征点 |
-| `configs/2.json` | 样例：单个大区 |
-| `active_config.json` | 当前配置名 |
-| `ui_lang.json` | 界面语言（`zh` / `en`），默认中文；生成在 EXE / `code.py` 同级目录 |
-| `README.md` | 项目说明（中文正文；English 在同页折叠展开） |
-| `.gitignore` | 缓存、虚拟环境、打包产物 |
+| `Cargo.toml` / `build.rs` / `app.manifest` | Rust 工程配置、Release 体积优化、Windows 图标与清单嵌入 |
+| `src/main.rs` | 可执行文件入口（CLI 参数分发、UAC 提权与 GUI 启动） |
+| `src/lib.rs` | 库入口与核心 SDK 类型重导出 |
+| `src/api.rs` | 零 GUI 可嵌入 Rust SDK（`BagbuddyEngine` / `BagbuddyCallbacks`） |
+| `src/ffi.rs` | C ABI / FFI 动态库导出（22 个空指针与 panic 安全函数） |
+| `src/cli.rs` | 无头 CLI 与逐行 JSON-RPC 标准输入输出桥接 |
+| `src/model.rs` / `src/config.rs` / `src/keys.rs` / `src/i18n.rs` | 网格模型、配置持久化、热键归一化与双语文案 |
+| `src/platform/` / `src/overlay.rs` / `src/workers.rs` | 原生 Win32 移鼠/取色、点击穿透辅助线与后台轮询线程 |
+| `src/app.rs` / `src/ui/` | `egui`/`eframe` 桌面编辑器（仅在 `gui` 特性启用时编译） |
+| `include/bagbuddy.h` | C / C++ 外部集成头文件 |
+| `tests/core_tests.rs` | 核心模型、配置迁移、SDK、C ABI FFI 与 JSON-RPC 集成测试 |
+| `.github/workflows/ci.yml` | GitHub Actions 自动测试、产物上传与标签发布流水线 |
+| `backpack_tool.ico` / `bagbuddy-icon-*.png` | EXE 图标与文档标志 |
+| `configs/default.json` / `configs/2.json` / `active_config.json` | 样例配置与当前激活配置名 |
+| `ui_lang.json` | 界面语言（`zh` / `en`），默认中文；生成在 EXE 同级目录 |
+| `README.md` / `README.zh-CN.md` | 项目中英文双语说明文档 |
 
 ## 常见问题
 
 **点了 UAC 取消，窗口闪一下没了。**  
-全局热键需要管理员。重新打开并允许提权。
+桌面模式全局热键需要管理员权限。重新打开并允许提权即可；若仅需无头计算或编辑，命令行可传入 `--no-admin` 或使用 `--json-rpc --no-admin`。
 
 **热键没反应。**  
 确认是提权后的那个进程。底栏如果停在「按键…」，先 `Esc` 退出录键。修饰键本身不能当热键。和游戏用了同一个键就改绑，比如小键盘或 `F10`。
@@ -311,11 +475,8 @@ EXE、`*_更新.exe`、`build_tmp/`、`*.spec` 都在 `.gitignore` 里，不要�
 **激活了，鼠标不动，或飞到屏幕外面。**  
 先看大区的列、行是不是 0。再对一下目标分辨率和截图尺寸：只截了窗口、或者游戏不在屏幕左上角，都会偏。落点差大约半格时，把原点在 **格子中心** 和 **左上角** 之间换一下。
 
-**第二次载入的还是旧图。**  
-用本仓库的 `code.py`。也可以重新截一张，用 **粘贴截图**。
-
 **辅助线挡住操作。**  
-Windows 下辅助线是点击穿透的。不想看就取消 **同时绘制界面边框**，或关掉 **屏幕辅助线**。
+Windows 下原生分层窗口辅助线是点击穿透的。不想看就取消 **同时绘制界面边框**，或关掉 **屏幕辅助线**。
 
 **走到边缘不进旁边的区。**  
 右键 **链接区域…**。看列表上的箭头是不是指到你要的那块——方向按中心位置算，不按你命名的上下左右。**跨区域移动** 要勾着；关掉之后只会在本区里绕圈。
@@ -326,8 +487,8 @@ Windows 下辅助线是点击穿透的。不想看就取消 **同时绘制界面
 **框拖不动，方向键微调也没反应。**  
 全局锁定或这一区的 **锁定** 开着。激活移鼠时会自动打开全局锁定，关掉激活之后锁还在，需要再点左侧 **全局锁定** 取消。
 
-**打包时 EXE 覆盖失败。**  
-先退出已经提权的程序。出现 `*_更新.exe` 就等进程结束后再换成正式文件名。
+**如何在其他语言（Python / C# / Node.js / C++）里集成？**  
+推荐两条路：脚本/Electron 应用直接启动 `Controller-Bagbuddy.exe --json-rpc --no-admin` 通过标准输入输出发 JSON 命令；高性能原生或桌面客户端直接加载 `controller_bagbuddy.dll`（参考 `include/bagbuddy.h`）。
 
 **换了一版，配置找不着。**  
 看程序所在目录的 `configs/` 和 `active_config.json`，不是看仓库里的样例。只有配置目录是空的，才会自动迁入旧的 `layouts.json`。
@@ -343,13 +504,21 @@ Windows 下辅助线是点击穿透的。不想看就取消 **同时绘制界面
 
 <img src="bagbuddy-icon-256.png" alt="Controller Bagbuddy" width="128">
 
-Map inventory cells from a screenshot, then glide the cursor onto them with hotkeys. Windows / Python.
+Map inventory cells from a screenshot, then glide the cursor onto them with hotkeys. **100% native Rust rewrite** (zero Python / Pillow / PyInstaller), shipping as a standalone Windows desktop app, an embeddable zero-GUI Rust SDK, a C ABI DLL, and a CLI JSON-RPC bridge.
 
 ## Overview
 
 Screenshot a bag, stash, or shop grid, draw the regions, and set columns and rows. After you activate, arrow hotkeys slide the mouse onto the next cell so you can aim. The app does not click for you.
 
 Screen position is `image pixel × (target resolution / image size)`, with the screenshot’s top-left treated as the screen’s top-left. Fullscreen or borderless, with the screenshot taken at the same resolution as the game, is the case that lands correctly. The program only moves the cursor. It does not read items or inject into the game.
+
+Key highlights of the **100% pure Rust** architecture:
+
+- **Zero runtime dependencies**: No Python, Tkinter, Pillow, or PyInstaller—just a single native Windows executable.
+- **Aggressive binary size optimization**: Release profile uses `opt-level = "z"`, `lto = true`, `codegen-units = 1`, `panic = "abort"`, and `strip = true`. GUI crates (`egui`, `eframe`, `rfd`) are gated behind the optional `gui` feature so headless SDK users pull zero GUI dependencies.
+- **Native Win32 click-through overlay**: Hardware-lightweight layered Win32 GDI grid overlay that stays topmost and click-through.
+- **Full backward compatibility**: Seamlessly reads and writes existing `configs/*.json`, `active_config.json`, `ui_lang.json`, and migrates legacy root `layouts.json` / `hotkeys.json`.
+- **Three integration interfaces**: Embed directly via the **Rust Crate SDK**, link via the **C ABI DLL (`controller_bagbuddy.dll` + `include/bagbuddy.h`)**, or drive over stdio via **`--json-rpc`**.
 
 ## Features
 
@@ -358,23 +527,21 @@ Screen position is `image pixel × (target resolution / image size)`, with the s
 - [x] Several layouts (bag / stash / shop), each with its own resolution and switch key
 - [x] Bidirectional links between regions, chosen from their centers, so a step off the edge can cross
 - [x] Color probes that switch layout when the live UI matches
-- [x] Hotkey mouse glide: a short multi-step slide, then a position correction
-- [x] Full-screen grid overlay, green for the active region, white for the others, click-through
+- [x] Hotkey mouse glide: short multi-step `SendInput` slide followed by `SetCursorPos` landing
+- [x] Native Win32 full-screen grid overlay, green for the active region, white for the others, click-through
 - [x] Named profiles so each game keeps its own file
 - [x] Chinese / English UI toggle; language saved in `ui_lang.json` (default Chinese)
+- [x] Three embedding modes: Rust Crate SDK / C ABI DLL / CLI JSON-RPC stdio bridge
 
 ## Requirements
 
-- Windows 10/11. Global hotkeys and cursor motion work on Windows only
-- Administrator. If the process is not elevated, it relaunches itself with UAC and exits when you cancel
-- From source: Python 3.9+ and [Pillow](https://pypi.org/project/Pillow/)
-- To build an EXE: [PyInstaller](https://pyinstaller.org/)
-
-On other platforms the editor still opens, but hotkeys and cursor motion do not.
+- **Prebuilt EXE / DLL**: Windows 10/11 (no extra runtime needed). Desktop GUI mode prompts for UAC elevation so global hotkeys work over elevated games; CLI / `--no-admin` runs without elevation.
+- **From source**: [Rust](https://www.rust-lang.org/) 1.80+ (stable toolchain). You can also grab fresh artifacts from GitHub Actions without keeping any local Cargo cache.
+- On non-Windows platforms, the editor and headless SDK build and run for grid math/config editing, while global hotkeys and Win32 cursor motion are Windows-only.
 
 ## Quick start
 
-1. Open [Releases](https://github.com/giantstriker/Controller-Bagbuddy/releases), download the latest `Controller-Bagbuddy-*-win64.zip`, and extract `Controller-Bagbuddy.exe`.
+1. Open [Releases](https://github.com/giantstriker/Controller-Bagbuddy/releases) (or **Actions → CI & Release**), download the latest Windows package, and extract `Controller-Bagbuddy.exe` (the package also includes `controller_bagbuddy.dll` and `include/bagbuddy.h`).
 2. Run the EXE and accept UAC (admin is required for global hotkeys).
 3. **Open screenshot** or **Paste screenshot**. A full-screen capture at the game’s resolution is the one to use.
 4. Drag a region on the empty canvas and set **columns** and **rows**.
@@ -382,7 +549,80 @@ On other platforms the editor still opens, but hotkeys and cursor motion do not.
 6. Click the key chip next to **Activate** and press a key that does not fight the game. The arrow keys are already bound to cell steps.
 7. Press **Activate**, then use the arrow hotkeys to glide onto cells.
 
-To run from source or build your own EXE, see **Run from source** and **Build** below.
+## Integrating into External Software (SDK / C ABI / JSON-RPC)
+
+### 1. Rust Crate SDK (Headless, Zero GUI Dependencies)
+
+Disable default features in `Cargo.toml` to pull only the ultra-tiny headless core (`BagbuddyEngine` and `BagbuddyCallbacks`):
+
+```toml
+[dependencies]
+controller-bagbuddy = { git = "https://github.com/giantstriker/Controller-Bagbuddy", default-features = false }
+```
+
+```rust
+use controller_bagbuddy::{BagbuddyCallbacks, BagbuddyEngine, StepOutcome};
+use std::sync::Arc;
+
+struct MyHooks;
+impl BagbuddyCallbacks for MyHooks {
+    fn on_cell_moved(&self, region_idx: usize, cell_idx: usize, sx: i32, sy: i32) {
+        println!("region={region_idx} cell={cell_idx} -> ({sx}, {sy})");
+    }
+}
+
+fn main() -> Result<(), String> {
+    let mut engine = BagbuddyEngine::new(".");
+    engine.set_callbacks(Some(Arc::new(MyHooks)));
+    engine.set_image_size(Some((1920, 1080)));
+    engine.set_cross_region(true);
+
+    if let StepOutcome::Moved { region_idx, cell_index, .. } = engine.step(1, 0) {
+        println!("Moved to region {region_idx}, cell {cell_index}");
+    }
+    let _json = engine.export_json()?;
+    Ok(())
+}
+```
+
+### 2. C ABI / FFI (`controller_bagbuddy.dll` + `include/bagbuddy.h`)
+
+Every release build emits `controller_bagbuddy.dll` alongside `include/bagbuddy.h`, usable from C, C++, C#, Python (`ctypes`), Node.js (`koffi` / `ffi-napi`), etc. All 22 exported `extern "C"` functions are null-pointer safe and `catch_unwind`-guarded:
+
+- Lifecycle: `bagbuddy_create`, `bagbuddy_create_from_json`, `bagbuddy_destroy`, `bagbuddy_version`
+- Profiles & JSON: `bagbuddy_load_profile`, `bagbuddy_save_profile`, `bagbuddy_export_json`, `bagbuddy_free_string`
+- Layouts & regions: `bagbuddy_layout_count`, `bagbuddy_current_layout`, `bagbuddy_switch_layout`, `bagbuddy_region_count`, `bagbuddy_current_region`, `bagbuddy_select_region`
+- Navigation & runtime: `bagbuddy_set_image_size`, `bagbuddy_set_cross_region`, `bagbuddy_set_mouse_active`, `bagbuddy_set_overlay`, `bagbuddy_step`, `bagbuddy_move_to_current`, `bagbuddy_get_current_point`, `bagbuddy_detect_layout`
+
+```c
+#include "bagbuddy.h"
+#include <stdio.h>
+
+int main(void) {
+    BagbuddyHandle *h = bagbuddy_create(".");
+    if (!h) return 1;
+    BagbuddyStepResult r = bagbuddy_step(h, 1, 0);
+    printf("status=%d region=%zu cell=%zu screen=(%d,%d)\n",
+           r.status, r.region_idx, r.cell_index, r.screen_x, r.screen_y);
+    char *json = bagbuddy_export_json(h);
+    if (json) { puts(json); bagbuddy_free_string(json); }
+    bagbuddy_destroy(h);
+    return 0;
+}
+```
+
+### 3. CLI / JSON-RPC Stdio Mode
+
+Drive `Controller-Bagbuddy.exe` from any scripting language or host app over newline-delimited JSON on stdin/stdout:
+
+```bat
+Controller-Bagbuddy.exe --version
+Controller-Bagbuddy.exe --dump-json --no-admin
+Controller-Bagbuddy.exe --json-rpc --no-admin --app-dir .
+Controller-Bagbuddy.exe --headless --mouse --overlay
+```
+
+Supported JSON-RPC commands (optional `"id"` is echoed back in every response): `status`, `load_profile`, `save_profile`, `list_profiles`, `switch_layout`, `select_region`, `step`, `move_to_current`, `get_point`, `set_mouse`, `set_overlay`, `set_cross_region`, `set_image_size`, `detect_layout`, `export_json`, `quit`.
 
 ## Usage
 
@@ -447,8 +687,6 @@ Probes answer “which layout is on screen?” and switch automatically. Samplin
 
 Each probe stores image `(x, y)` and RGB. About every 0.4s the app maps those points through the layout’s resolution and samples the screen (`GetPixel`). **All** probes must fall inside tolerance. If several layouts match, the current one stays. After a real switch there is about a 1 second cooldown. An empty `feature_points` list means off.
 
-Plain white or plain black matches too often. Several distinctive points on the same layout are steadier.
-
 ### Mouse glide
 
 1. Click a bottom-bar chip, then press the key. `Esc` / right-click cancels. `Backspace` / `Delete` clears. Shift, Ctrl, and Alt alone are ignored.
@@ -457,217 +695,58 @@ Plain white or plain black matches too often. Several distinctive points on the 
    - Activation turns **global lock** on so the boxes are not dragged by accident. Turning activation off does not clear the lock; uncheck **Global lock** on the left before editing.
    - If **Draw layout borders** is checked, the full-screen overlay appears, and it hides again when you deactivate.
 4. Cell hotkeys move the cursor only while activated. Holding a key repeats.
-5. Motion is a series of relative `SendInput` moves (about 8 steps when close, about 26 when far), then `SetCursorPos`. The whole glide is on the order of a few tens of milliseconds. While mouse mode is on, the process priority is raised; it returns to normal when you turn it off.
-
-Actions on the bottom bar:
-
-| Label | Role | Default |
-|-------|------|---------|
-| Activate | Toggle mouse mode | unbound |
-| Overlay | Toggle the full-screen grid | unbound |
-| Global lock | Toggle the lock on every region | unbound |
-| Prev / next region | Select another region in this layout and glide to its current cell | PageUp / PageDown |
-| Cell left / right / up / down | Glide one cell | arrows |
-| Prev / next layout | Cycle layouts | unbound |
-
-`cell_home` (first cell of the current region) and `cell_again` (glide to the current cell again) exist in the JSON only. The bottom bar does not show them. `HotkeyDialog` is in the source and is not opened by any button; bind keys from the bar or the file.
-
-The overlay is a topmost full-screen grid: active region `#00e676`, others white. On Windows it is click-through, so it should not eat game input.
-
-## Interface
-
-### Left panel
-
-- **Open screenshot** / **Paste screenshot**. **中文 / English** beside them switches the UI language
-- **Global lock**. Mouse activation checks this, and it stays checked after you deactivate
-- **Screen overlay**. Manual toggle for the full-screen grid
-- **Layouts**: list, add, copy, delete, name. Each row has a switch-key chip and **色**
-- **Regions of the current layout**: list, add, copy, delete, name, columns, rows, cell size, origin, rebuild from cell size. **Lock** on a row locks that region only; it is disabled while global lock is on
-- **Cross-region move**. On: follow a link, or stick at the edge when there is none. Off: wrap inside the region
-- **Save** / **Copy JSON** / **Export**
-- **Profiles**: combo box, **Switch**, **New**, **Save as**, **Delete**
-- The green and gray lines under that are the current cell and the status text
-
-Scroll the left panel when it is taller than the window. The wheel scrolls a list when the pointer is over that list.
-
-### Canvas
-
-Dark background. The active region is green, the others white. Grid dots follow columns, rows, and cell size. Links are drawn as arrows.
-
-While color picking is on, a click adds a probe instead of dragging a box.
-
-### Bottom bar
-
-Left to right:
-
-- **Activate**, plus **Draw layout borders**
-- **Resolution** presets (640p through 4K, plus two ultrawide sizes; anything else shows as custom), width, height, **Use screenshot size**
-- **Hotkeys**: two rows of chips. Click the key, then press it
-
-Resolution is stored on the current layout and changes when you switch layouts.
-
-## UI language (中 / EN)
-
-- Next to **Open screenshot** / **Paste screenshot**, click **中文 / English** to toggle Chinese and English labels.
-- The change refreshes buttons, lists, the hotkey bar, dialogs, and other visible text immediately. The window title stays **Controller Bagbuddy**.
-- The choice is stored as `ui_lang.json` in the app directory (same folder as the EXE / `code.py`), e.g. `{"lang": "zh"}` or `{"lang": "en"}`.
-- **Default is Chinese (`zh`)**: missing or invalid file → start in Chinese.
-- Profiles, hotkey bindings, and layout data are unaffected.
+5. Motion is a series of relative `SendInput` moves (about 8 steps when close, about 26 when far), then `SetCursorPos`. While mouse mode is on, process priority is raised and restored on deactivate.
 
 ## Configuration
 
-One file per profile: `configs/<name>.json`. The active name is `active_config.json`:
+One file per profile: `configs/<name>.json`. The active profile is stored in `active_config.json` (`{ "active": "2" }`), and UI language is stored in `ui_lang.json` (`{ "lang": "zh" }` or `{ "lang": "en" }`). Legacy `layouts.json` / `hotkeys.json` in the app directory are migrated automatically when `configs/` has no JSON files yet. All fields remain 100% compatible with previous versions.
 
-```json
-{ "active": "2" }
+## Build & Test
+
+```bash
+# Run desktop GUI (release optimized)
+cargo run --release
+
+# Build release EXE + C ABI DLL
+cargo build --release
+
+# Run full test suite (models, configs, SDK, C ABI FFI, JSON-RPC)
+cargo test
+
+# Verify zero-GUI headless SDK build & tests
+cargo test --no-default-features
 ```
 
-The repo includes `configs/2.json` (one empty region) and `configs/default.json` (links and color probes). The active profile is `2`.
-
-From the left panel:
-
-- **Save** writes the current file and updates `active_config.json`. It also writes `hotkeys.json` beside the program for older builds. Do not commit that file
-- **Copy JSON** puts the whole profile on the clipboard
-- **Export** writes a JSON anywhere you pick, without switching the active profile
-- **Switch**: pick a name in the combo first. If the combo is still the current profile, a prompt asks for the name. You can save before leaving
-- **New** creates a default bag (1920×1080, one default 10×5 region, default hotkeys)
-- **Save as** stores the current contents under a new name and switches to it. An existing name asks before overwrite
-- **Delete** refuses to remove the last profile. After a delete, the first remaining profile loads
-
-Closing the window saves the current profile.
-
-`\ / : * ? " < > |` in a name are replaced with underscores.
-
-Legacy `layouts.json` / `hotkeys.json` in the program directory are imported into `configs/default.json` only when `configs/` contains no JSON yet.
-
-Shape:
-
-```json
-{
-  "layouts": [
-    {
-      "name": "Bag",
-      "switch_key": "d",
-      "res_w": "1920",
-      "res_h": "1080",
-      "feature_points": [
-        { "x": 884.23, "y": 333.14, "r": 248, "g": 248, "b": 248, "tol": 15 }
-      ],
-      "regions": [
-        {
-          "name": "Region1",
-          "rx1": 40, "ry1": 40, "rx2": 440, "ry2": 280,
-          "cols": 10, "rows": 5,
-          "cell_w": "40", "cell_h": "48",
-          "origin": "center",
-          "locked": false,
-          "link_left": null, "link_right": 1,
-          "link_up": null, "link_down": null
-        }
-      ]
-    }
-  ],
-  "hotkeys": {
-    "cell_left": "left",
-    "cell_right": "right",
-    "cell_up": "up",
-    "cell_down": "down",
-    "prev_region": "prior",
-    "next_region": "next",
-    "toggle_mouse": "",
-    "prev_layout": "",
-    "next_layout": "",
-    "cell_home": "",
-    "cell_again": "",
-    "toggle_overlay": "",
-    "toggle_global_lock": ""
-  },
-  "cross_region": false
-}
-```
-
-| Field | Meaning |
-|-------|---------|
-| `switch_key` | Key that selects this layout. Empty string means unbound |
-| `res_w` / `res_h` | Target resolution for this layout, stored as strings |
-| `rx1,ry1,rx2,ry2` | Region box in screenshot pixels |
-| `origin` | `center` or `topleft` |
-| `link_*` | Zero-based index of the target region in the same layout, or `null` |
-| `feature_points[].tol` | Per-channel tolerance, 0–255 |
-| `hotkeys` values | Lowercase Tk keysyms: `left`, `prior` (PageUp), `next` (PageDown), `f10`, `a` |
-| `cross_region` | Master switch for crossing |
-
-Legacy `region_left` / `region_right` / `region_up` / `region_down` are cleared on load and no longer move the cursor.
-
-## Run from source
-
-```bat
-pip install pillow
-python code.py
-```
-
-UAC is still required. Prefer the EXE from Releases for normal use.
-
-## Build
-From the source directory:
-
-```bat
-pyinstaller --noconfirm --clean --onefile --windowed --uac-admin ^
-  --name "Controller Bagbuddy" --icon backpack_tool.ico ^
-  --distpath . --workpath build_tmp --specpath build_tmp code.py
-```
-
-Delete `build_tmp` after a good build. An elevated process locks the EXE; quit it first. If the file cannot be replaced, PyInstaller may emit `*_更新.exe`. Swap it in after the process has exited.
-
-The EXE, `*_更新.exe`, `build_tmp/`, and `*.spec` are gitignored. Leave them out of commits.
+GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) automatically runs all tests, compiles both `Controller-Bagbuddy.exe` and `controller_bagbuddy.dll` + `include/bagbuddy.h` on `windows-latest`, uploads artifacts on every push/PR/manual dispatch, and packages a release zip on `v*` tags.
 
 ## Repository layout
 
 | Path | Role |
 |------|------|
-| `code.py` | Source |
-| `backpack_tool.ico` | Window and EXE icon |
-| `bagbuddy-icon-256.png` | Logo used in this README |
-| `bagbuddy-icon-512.png` | Larger logo |
-| `configs/default.json` | Sample with several regions, links, and probes |
-| `configs/2.json` | Sample with a single region |
-| `active_config.json` | Active profile name |
-| `ui_lang.json` | UI language (`zh` / `en`); default Chinese. Created next to the EXE / `code.py` |
-| `README.md` | This file. GitHub renders it on the repository home |
-| `README.md` | Docs (Chinese first; English expandable on the same page) |
-| `.gitignore` | Cache, virtualenvs, and build output |
+| `Cargo.toml` / `build.rs` / `app.manifest` | Crate manifest, size-optimized release profile, Windows icon & manifest |
+| `src/main.rs` / `src/lib.rs` | Binary entry point (CLI + GUI) and library root re-exports |
+| `src/api.rs` / `src/ffi.rs` / `src/cli.rs` | Headless Rust SDK, C ABI DLL exports, and CLI / JSON-RPC bridge |
+| `src/model.rs` / `src/config.rs` / `src/keys.rs` / `src/i18n.rs` | Grid math, profile storage, key normalization, and bilingual i18n |
+| `src/platform/` / `src/overlay.rs` / `src/workers.rs` | Win32 cursor/pixel ops, click-through overlay, and background workers |
+| `src/app.rs` / `src/ui/` | Optional `egui`/`eframe` desktop editor (`gui` feature) |
+| `include/bagbuddy.h` | C / C++ header for `controller_bagbuddy.dll` |
+| `tests/core_tests.rs` | Integration tests for core, SDK, C ABI FFI, and JSON-RPC |
+| `.github/workflows/ci.yml` | GitHub Actions CI & tag release workflow |
+| `configs/` / `active_config.json` | Sample profiles and active profile pointer |
 
 ## FAQ
 
 **The window flashes and disappears after I cancel UAC.**  
-Global hotkeys need an administrator. Start again and accept the prompt.
+Global hotkeys need an administrator. Start again and accept UAC, or pass `--no-admin` for CLI / headless usage.
 
 **Hotkeys do nothing.**  
 Use the elevated process. If a chip is stuck on “press a key…”, press `Esc`. Modifier keys alone cannot be bound. If the game already uses that key, bind another one, such as a numpad key or `F10`.
 
 **Activate is on, but the cursor does not move, or it leaves the screen.**  
-Check that the region’s columns and rows are not zero. Then compare target resolution with the screenshot. A capture of the window only, or a game that is not at the top-left of the screen, shifts the landing point. A miss of about half a cell is the origin: switch between **Cell center** and **Top-left**.
+Check that the region’s columns and rows are not zero, and compare target resolution with the screenshot. A miss of about half a cell is the origin: switch between **Cell center** and **Top-left**.
 
-**The second screenshot is still the old image.**  
-Run `code.py` from this repo, or take a new capture and use **Paste screenshot**.
-
-**The overlay blocks the game.**  
-On Windows the overlay is click-through. Uncheck **Draw layout borders**, or turn **Screen overlay** off, if you do not want the lines.
-
-**Stepping off the edge never enters the next region.**  
-Right-click **Link region…**. The arrows in the list follow the centers, not the names you gave the regions. **Cross-region move** has to be on; off means wrap inside the current region.
-
-**Color detection never switches, or two layouts flip back and forth.**  
-Pick pixels that do not change with the item, and require every probe to match. Start with tolerance 12–18. That layout’s `res_w` / `res_h` must match the live resolution or the sample point is in the wrong place. Very common colors need more probes, or a more distinctive pixel. After a switch the detector waits about a second.
-
-**Regions will not drag, and the nudge keys do nothing.**  
-Global lock or that region’s **Lock** is on. Activation turns global lock on, and deactivating does not turn it off. Click **Global lock** on the left again before editing.
-
-**The build cannot overwrite the EXE.**  
-Quit the elevated process. If you got `*_更新.exe`, rename it once the process is gone.
-
-**A new build lost my profiles.**  
-Look in `configs/` and `active_config.json` next to the program, not at the samples in the git repo. Old `layouts.json` is imported only when the config directory has no JSON files.
+**How do I glue this into Python / C# / Electron / C++?**  
+Spawn `Controller-Bagbuddy.exe --json-rpc --no-admin` for simple line-delimited JSON IPC, or load `controller_bagbuddy.dll` directly using `include/bagbuddy.h`.
 
 ## License
 

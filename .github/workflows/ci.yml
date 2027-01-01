@@ -1,0 +1,82 @@
+name: CI & Release
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run full tests (GUI + SDK + FFI + CLI)
+        run: cargo test --verbose
+
+      - name: Run headless SDK tests (--no-default-features)
+        run: cargo test --no-default-features --verbose
+
+      - name: Build release binary & C ABI DLL
+        run: cargo build --release --verbose
+
+      - name: Smoke test release CLI & JSON-RPC
+        shell: pwsh
+        run: |
+          .\target\release\Controller-Bagbuddy.exe --version
+          @('{"cmd":"status","id":1}', '{"cmd":"quit","id":2}') | .\target\release\Controller-Bagbuddy.exe --json-rpc --no-admin
+
+      - name: Upload Windows EXE, DLL & C Header artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Controller-Bagbuddy-win64
+          path: |
+            target/release/Controller-Bagbuddy.exe
+            target/release/controller_bagbuddy.dll
+            include/bagbuddy.h
+
+      - name: Package release zip (tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $stage = "release_stage"
+          New-Item -ItemType Directory -Force -Path "$stage\include" | Out-Null
+          Copy-Item "target\release\Controller-Bagbuddy.exe" "$stage\"
+          Copy-Item "target\release\controller_bagbuddy.dll" "$stage\"
+          Copy-Item "include\bagbuddy.h" "$stage\include\"
+          Copy-Item -Recurse "configs" "$stage\configs"
+          Copy-Item "active_config.json" "$stage\"
+          Copy-Item "README.md" "$stage\"
+          Compress-Archive -Path "$stage\*" -DestinationPath "Controller-Bagbuddy-$tag-win64.zip" -Force
+
+      - name: Upload release zip artifact (tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: Controller-Bagbuddy-${{ github.ref_name }}-win64-zip
+          path: Controller-Bagbuddy-${{ github.ref_name }}-win64.zip
+
+      - name: Publish GitHub Release (tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $zip = "Controller-Bagbuddy-$tag-win64.zip"
+          if (gh release view $tag 2>$null) {
+            gh release upload $tag $zip --clobber
+          } else {
+            gh release create $tag $zip --title "Controller Bagbuddy $tag" --generate-notes
+          }
