@@ -42,17 +42,17 @@ typedef struct BagbuddyStepResult {
     int32_t screen_y;
 } BagbuddyStepResult;
 
-/* Create an engine handle from `app_dir` (NULL or empty uses runtime default). */
-BAGBUDDY_API BagbuddyHandle *bagbuddy_create(const char *app_dir);
+/* Create an engine handle from `app_dir_utf8` (NULL or empty uses runtime default). */
+BAGBUDDY_API BagbuddyHandle *bagbuddy_create(const char *app_dir_utf8);
 
 /* Create an in-memory engine handle from UTF-8 JSON (returns NULL on error). */
-BAGBUDDY_API BagbuddyHandle *bagbuddy_create_from_json(const char *json);
+BAGBUDDY_API BagbuddyHandle *bagbuddy_create_from_json(const char *profile_json_utf8);
 
 /* Destroy an engine handle and release all resources (NULL-safe). */
 BAGBUDDY_API void bagbuddy_destroy(BagbuddyHandle *handle);
 
-/* Load `configs/<name>.json` (returns 1 on success, 0 on failure). */
-BAGBUDDY_API int32_t bagbuddy_load_profile(BagbuddyHandle *handle, const char *name);
+/* Load `configs/<profile_name_utf8>.json` (returns 1 on success, 0 on failure). */
+BAGBUDDY_API int32_t bagbuddy_load_profile(BagbuddyHandle *handle, const char *profile_name_utf8);
 
 /* Save the active profile to disk (returns 1 on success, 0 on failure). */
 BAGBUDDY_API int32_t bagbuddy_save_profile(BagbuddyHandle *handle);
@@ -61,25 +61,25 @@ BAGBUDDY_API int32_t bagbuddy_save_profile(BagbuddyHandle *handle);
 BAGBUDDY_API char *bagbuddy_export_json(const BagbuddyHandle *handle);
 
 /* Free a string returned by bagbuddy_export_json() (NULL-safe). */
-BAGBUDDY_API void bagbuddy_free_string(char *ptr);
+BAGBUDDY_API void bagbuddy_free_string(char *utf8_string);
 
 BAGBUDDY_API size_t bagbuddy_layout_count(const BagbuddyHandle *handle);
 BAGBUDDY_API size_t bagbuddy_current_layout(const BagbuddyHandle *handle);
-BAGBUDDY_API int32_t bagbuddy_switch_layout(BagbuddyHandle *handle, size_t idx);
+BAGBUDDY_API int32_t bagbuddy_switch_layout(BagbuddyHandle *handle, size_t layout_index);
 
 BAGBUDDY_API size_t bagbuddy_region_count(const BagbuddyHandle *handle);
 BAGBUDDY_API size_t bagbuddy_current_region(const BagbuddyHandle *handle);
-BAGBUDDY_API int32_t bagbuddy_select_region(BagbuddyHandle *handle, size_t idx);
+BAGBUDDY_API int32_t bagbuddy_select_region(BagbuddyHandle *handle, size_t region_index);
 
 /* Set reference screenshot size (0 in either axis clears it back to 1:1 mapping). */
-BAGBUDDY_API void bagbuddy_set_image_size(BagbuddyHandle *handle, uint32_t width, uint32_t height);
+BAGBUDDY_API void bagbuddy_set_image_size(BagbuddyHandle *handle, uint32_t image_width, uint32_t image_height);
 
 BAGBUDDY_API void bagbuddy_set_cross_region(BagbuddyHandle *handle, uint8_t enabled);
 BAGBUDDY_API void bagbuddy_set_mouse_active(BagbuddyHandle *handle, uint8_t enabled);
 BAGBUDDY_API void bagbuddy_set_overlay(BagbuddyHandle *handle, uint8_t enabled);
 
-/* Step by (dcol, drow) and return status, new indices, and mapped screen coordinates. */
-BAGBUDDY_API BagbuddyStepResult bagbuddy_step(BagbuddyHandle *handle, int32_t dcol, int32_t drow);
+/* Step by (delta_col, delta_row) and return status, new indices, and mapped screen coordinates. */
+BAGBUDDY_API BagbuddyStepResult bagbuddy_step(BagbuddyHandle *handle, int32_t delta_col, int32_t delta_row);
 
 /* Smoothly move the OS cursor to the current cell and return its screen point. */
 BAGBUDDY_API BagbuddyPoint bagbuddy_move_to_current(BagbuddyHandle *handle);

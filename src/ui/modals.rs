@@ -11,33 +11,33 @@ pub enum ModalDialog {
         message: String,
     },
     RenameLayout {
-        idx: usize,
-        buf: String,
+        layout_index: usize,
+        input_buffer: String,
     },
     RenameRegion {
-        idx: usize,
-        buf: String,
+        region_index: usize,
+        input_buffer: String,
     },
     ConfirmNewBox {
-        w: f64,
-        h: f64,
-        old_rect: (f64, f64, f64, f64),
+        width: f64,
+        height: f64,
+        previous_rect: (f64, f64, f64, f64),
     },
     ConfirmClearFeatures,
     SwitchConfigInput {
-        buf: String,
+        input_buffer: String,
     },
     ConfirmSwitchSave {
         target: String,
     },
     NewConfigInput {
-        buf: String,
+        input_buffer: String,
     },
     ConfirmNewSave {
         new_name: String,
     },
     SaveAsInput {
-        buf: String,
+        input_buffer: String,
     },
     ConfirmSaveAsOverwrite {
         new_name: String,
@@ -48,7 +48,7 @@ pub enum ModalDialog {
 }
 
 fn centered_confirm_modal(
-    ctx: &egui::Context,
+    egui_context: &egui::Context,
     title: &str,
     message: &str,
     yes_label: &str,
@@ -59,7 +59,7 @@ fn centered_confirm_modal(
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ctx, |ui| {
+        .show(egui_context, |ui| {
             ui.label(message);
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -75,11 +75,11 @@ fn centered_confirm_modal(
 }
 
 fn centered_text_input_modal(
-    ctx: &egui::Context,
+    egui_context: &egui::Context,
     title: &str,
     prompt: &str,
-    buf: &mut String,
-    ok_label: &str,
+    input_buffer: &mut String,
+    confirm_label: &str,
     cancel_label: &str,
 ) -> Option<bool> {
     let mut result = None;
@@ -87,14 +87,15 @@ fn centered_text_input_modal(
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ctx, |ui| {
+        .show(egui_context, |ui| {
             ui.label(prompt);
-            let resp = ui.text_edit_singleline(buf);
-            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            let input_response = ui.text_edit_singleline(input_buffer);
+            if input_response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter))
+            {
                 result = Some(true);
             }
             ui.horizontal(|ui| {
-                if ui.button(ok_label).clicked() {
+                if ui.button(confirm_label).clicked() {
                     result = Some(true);
                 }
                 if ui.button(cancel_label).clicked() {
@@ -106,12 +107,12 @@ fn centered_text_input_modal(
 }
 
 /// 渲染当前活动的居中模态弹窗。
-pub fn render(app: &mut BagbuddyApp, ctx: &egui::Context) {
+pub fn render(app: &mut BagbuddyApp, egui_context: &egui::Context) {
     let Some(mut modal) = app.modal.take() else {
         return;
     };
-    let lang = app.engine.ui_lang();
-    let mut keep = true;
+    let language = app.engine.ui_lang();
+    let mut keep_open = true;
 
     match &mut modal {
         ModalDialog::Alert { title, message } => {
@@ -119,198 +120,216 @@ pub fn render(app: &mut BagbuddyApp, ctx: &egui::Context) {
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
+                .show(egui_context, |ui| {
                     ui.label(message.as_str());
                     ui.add_space(8.0);
-                    if ui.button(tr(lang, "ok")).clicked() {
-                        keep = false;
+                    if ui.button(tr(language, "ok")).clicked() {
+                        keep_open = false;
                     }
                 });
         }
-        ModalDialog::RenameLayout { idx, buf } => {
-            let idx = *idx;
+        ModalDialog::RenameLayout {
+            layout_index,
+            input_buffer,
+        } => {
+            let layout_index = *layout_index;
             if let Some(submitted) = centered_text_input_modal(
-                ctx,
-                tr(lang, "rename_layout"),
-                tr(lang, "rename_prompt"),
-                buf,
-                tr(lang, "ok"),
-                tr(lang, "cancel"),
+                egui_context,
+                tr(language, "rename_layout"),
+                tr(language, "rename_prompt"),
+                input_buffer,
+                tr(language, "ok"),
+                tr(language, "cancel"),
             ) {
                 if submitted {
-                    app.commit_rename_layout(idx, buf);
+                    app.commit_rename_layout(layout_index, input_buffer);
                 }
-                keep = false;
+                keep_open = false;
             }
         }
-        ModalDialog::RenameRegion { idx, buf } => {
-            let idx = *idx;
+        ModalDialog::RenameRegion {
+            region_index,
+            input_buffer,
+        } => {
+            let region_index = *region_index;
             if let Some(submitted) = centered_text_input_modal(
-                ctx,
-                tr(lang, "rename_region"),
-                tr(lang, "rename_prompt"),
-                buf,
-                tr(lang, "ok"),
-                tr(lang, "cancel"),
+                egui_context,
+                tr(language, "rename_region"),
+                tr(language, "rename_prompt"),
+                input_buffer,
+                tr(language, "ok"),
+                tr(language, "cancel"),
             ) {
                 if submitted {
-                    app.commit_rename_region(idx, buf);
+                    app.commit_rename_region(region_index, input_buffer);
                 }
-                keep = false;
+                keep_open = false;
             }
         }
-        ModalDialog::ConfirmNewBox { w, h, old_rect } => {
-            let (w, h, old) = (*w, *h, *old_rect);
-            let msg = tr_fmt(
-                lang,
+        ModalDialog::ConfirmNewBox {
+            width,
+            height,
+            previous_rect,
+        } => {
+            let (width, height, previous_rect) = (*width, *height, *previous_rect);
+            let message = tr_fmt(
+                language,
                 "confirm_box_msg",
-                &[("w", &format!("{w:.0}")), ("h", &format!("{h:.0}"))],
+                &[("w", &format!("{width:.0}")), ("h", &format!("{height:.0}"))],
             );
-            if let Some(ok) = centered_confirm_modal(
-                ctx,
-                tr(lang, "confirm_box"),
-                &msg,
-                tr(lang, "yes"),
-                tr(lang, "no"),
+            if let Some(confirmed) = centered_confirm_modal(
+                egui_context,
+                tr(language, "confirm_box"),
+                &message,
+                tr(language, "yes"),
+                tr(language, "no"),
             ) {
-                app.confirm_new_box(ok, w, h, old);
-                keep = false;
+                app.confirm_new_box(confirmed, width, height, previous_rect);
+                keep_open = false;
             }
         }
         ModalDialog::ConfirmClearFeatures => {
-            if let Some(ok) = centered_confirm_modal(
-                ctx,
-                tr(lang, "confirm"),
-                tr(lang, "fp_clear_confirm"),
-                tr(lang, "yes"),
-                tr(lang, "no"),
+            if let Some(confirmed) = centered_confirm_modal(
+                egui_context,
+                tr(language, "confirm"),
+                tr(language, "fp_clear_confirm"),
+                tr(language, "yes"),
+                tr(language, "no"),
             ) {
-                if ok {
+                if confirmed {
                     app.clear_feature_dialog_draft();
                 }
-                keep = false;
+                keep_open = false;
             }
         }
-        ModalDialog::SwitchConfigInput { buf } => {
-            let list_str = app.config_names.join(", ");
+        ModalDialog::SwitchConfigInput { input_buffer } => {
+            let config_list = app.config_names.join(", ");
             let prompt = tr_fmt(
-                lang,
+                language,
                 "cfg_switch_prompt",
-                &[("cur", app.engine.active_config()), ("list", &list_str)],
+                &[("cur", app.engine.active_config()), ("list", &config_list)],
             );
             if let Some(submitted) = centered_text_input_modal(
-                ctx,
-                tr(lang, "cfg_switch_title"),
+                egui_context,
+                tr(language, "cfg_switch_title"),
                 &prompt,
-                buf,
-                tr(lang, "ok"),
-                tr(lang, "cancel"),
+                input_buffer,
+                tr(language, "ok"),
+                tr(language, "cancel"),
             ) {
                 if submitted {
-                    app.request_switch_config_from_input(buf);
+                    app.request_switch_config_from_input(input_buffer);
                 }
-                keep = false;
+                keep_open = false;
             }
         }
         ModalDialog::ConfirmSwitchSave { target } => {
-            let target_c = target.clone();
-            let msg = tr_fmt(lang, "cfg_switch_save", &[("name", app.engine.active_config())]);
+            let target_config = target.clone();
+            let message = tr_fmt(
+                language,
+                "cfg_switch_save",
+                &[("name", app.engine.active_config())],
+            );
             if let Some(save_first) = centered_confirm_modal(
-                ctx,
-                tr(lang, "cfg_switch_title"),
-                &msg,
-                tr(lang, "yes"),
-                tr(lang, "no"),
+                egui_context,
+                tr(language, "cfg_switch_title"),
+                &message,
+                tr(language, "yes"),
+                tr(language, "no"),
             ) {
                 if save_first {
                     app.save_active_profile();
                 }
-                app.switch_to_config(&target_c);
-                keep = false;
+                app.switch_to_config(&target_config);
+                keep_open = false;
             }
         }
-        ModalDialog::NewConfigInput { buf } => {
+        ModalDialog::NewConfigInput { input_buffer } => {
             if let Some(submitted) = centered_text_input_modal(
-                ctx,
-                tr(lang, "cfg_new_title"),
-                tr(lang, "cfg_new_name_prompt"),
-                buf,
-                tr(lang, "ok"),
-                tr(lang, "cancel"),
+                egui_context,
+                tr(language, "cfg_new_title"),
+                tr(language, "cfg_new_name_prompt"),
+                input_buffer,
+                tr(language, "ok"),
+                tr(language, "cancel"),
             ) {
                 if submitted {
-                    app.request_new_config_name(buf);
+                    app.request_new_config_name(input_buffer);
                 }
-                keep = false;
+                keep_open = false;
             }
         }
         ModalDialog::ConfirmNewSave { new_name } => {
-            let target = new_name.clone();
-            let msg = tr_fmt(lang, "cfg_new_save", &[("name", app.engine.active_config())]);
+            let target_name = new_name.clone();
+            let message = tr_fmt(
+                language,
+                "cfg_new_save",
+                &[("name", app.engine.active_config())],
+            );
             if let Some(save_first) = centered_confirm_modal(
-                ctx,
-                tr(lang, "cfg_new_title"),
-                &msg,
-                tr(lang, "yes"),
-                tr(lang, "no"),
+                egui_context,
+                tr(language, "cfg_new_title"),
+                &message,
+                tr(language, "yes"),
+                tr(language, "no"),
             ) {
                 if save_first {
                     app.save_active_profile();
                 }
-                app.create_new_config_file(&target);
-                keep = false;
+                app.create_new_config_file(&target_name);
+                keep_open = false;
             }
         }
-        ModalDialog::SaveAsInput { buf } => {
+        ModalDialog::SaveAsInput { input_buffer } => {
             if let Some(submitted) = centered_text_input_modal(
-                ctx,
-                tr(lang, "cfg_save_as_title"),
-                tr(lang, "cfg_new_name_prompt"),
-                buf,
-                tr(lang, "ok"),
-                tr(lang, "cancel"),
+                egui_context,
+                tr(language, "cfg_save_as_title"),
+                tr(language, "cfg_new_name_prompt"),
+                input_buffer,
+                tr(language, "ok"),
+                tr(language, "cancel"),
             ) {
                 if submitted {
-                    app.request_save_as_name(buf);
+                    app.request_save_as_name(input_buffer);
                 }
-                keep = false;
+                keep_open = false;
             }
         }
         ModalDialog::ConfirmSaveAsOverwrite { new_name } => {
-            let target = new_name.clone();
-            let msg = tr_fmt(lang, "cfg_overwrite", &[("name", &target)]);
-            if let Some(ok) = centered_confirm_modal(
-                ctx,
-                tr(lang, "cfg_save_as_title"),
-                &msg,
-                tr(lang, "yes"),
-                tr(lang, "no"),
+            let target_name = new_name.clone();
+            let message = tr_fmt(language, "cfg_overwrite", &[("name", &target_name)]);
+            if let Some(confirmed) = centered_confirm_modal(
+                egui_context,
+                tr(language, "cfg_save_as_title"),
+                &message,
+                tr(language, "yes"),
+                tr(language, "no"),
             ) {
-                if ok {
-                    app.perform_save_as(&target);
+                if confirmed {
+                    app.perform_save_as(&target_name);
                 }
-                keep = false;
+                keep_open = false;
             }
         }
         ModalDialog::ConfirmDeleteConfig { name } => {
-            let target = name.clone();
-            let msg = tr_fmt(lang, "cfg_del_confirm", &[("name", &target)]);
-            if let Some(ok) = centered_confirm_modal(
-                ctx,
-                tr(lang, "cfg_del_title"),
-                &msg,
-                tr(lang, "yes"),
-                tr(lang, "no"),
+            let target_name = name.clone();
+            let message = tr_fmt(language, "cfg_del_confirm", &[("name", &target_name)]);
+            if let Some(confirmed) = centered_confirm_modal(
+                egui_context,
+                tr(language, "cfg_del_title"),
+                &message,
+                tr(language, "yes"),
+                tr(language, "no"),
             ) {
-                if ok {
-                    app.perform_delete_config(&target);
+                if confirmed {
+                    app.perform_delete_config(&target_name);
                 }
-                keep = false;
+                keep_open = false;
             }
         }
     }
 
-    if keep {
+    if keep_open {
         app.modal = Some(modal);
     }
 }

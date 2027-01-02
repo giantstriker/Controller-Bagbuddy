@@ -9,47 +9,49 @@ use egui::{Color32, RichText, Ui};
 
 /// 渲染底部工具栏（三列：启用控制、目标分辨率、常用快捷键条）。
 pub fn render(app: &mut BagbuddyApp, ui: &mut Ui) {
-    let lang = app.engine.ui_lang();
+    let language = app.engine.ui_lang();
 
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
-            ui.label(RichText::new(tr(lang, "activate")).strong());
+            ui.label(RichText::new(tr(language, "activate")).strong());
             ui.horizontal(|ui| {
-                let extra = app.hk_suffix("toggle_mouse");
-                let act_txt = format!(
+                let hotkey_suffix = app.hk_suffix("toggle_mouse");
+                let toggle_label = format!(
                     "{}{}",
                     tr(
-                        lang,
+                        language,
                         if app.engine.is_mouse_active() {
                             "active_on"
                         } else {
                             "active_off"
                         }
                     ),
-                    extra
+                    hotkey_suffix
                 );
-                let act_bg = if app.engine.is_mouse_active() {
+                let toggle_bg = if app.engine.is_mouse_active() {
                     Color32::from_rgb(0x2E, 0x7D, 0x32)
                 } else {
                     Color32::from_rgb(0x61, 0x61, 0x61)
                 };
-                let btn = egui::Button::new(
-                    RichText::new(act_txt)
+                let toggle_button = egui::Button::new(
+                    RichText::new(toggle_label)
                         .color(Color32::WHITE)
                         .strong()
                         .size(14.0),
                 )
-                .fill(act_bg)
+                .fill(toggle_bg)
                 .min_size(egui::vec2(138.0, 40.0));
-                if ui.add(btn).clicked() {
+                if ui.add(toggle_button).clicked() {
                     app.toggle_active();
                 }
 
-                if ui.checkbox(&mut app.draw_border, tr(lang, "draw_border")).changed()
+                if ui
+                    .checkbox(&mut app.draw_border, tr(language, "draw_border"))
+                    .changed()
                     && app.engine.is_mouse_active()
                 {
-                    let on = app.draw_border;
-                    app.set_overlay(on);
+                    let enabled = app.draw_border;
+                    app.set_overlay(enabled);
                 }
             });
         });
@@ -59,52 +61,57 @@ pub fn render(app: &mut BagbuddyApp, ui: &mut Ui) {
         ui.add_space(8.0);
 
         ui.vertical(|ui| {
-            ui.label(RichText::new(tr(lang, "resolution")).strong());
-            let (tw, th) = app.cur_layout().target_resolution();
-            let current_preset = preset_name_for(tw, th);
+            ui.label(RichText::new(tr(language, "resolution")).strong());
+            let (target_width, target_height) = app.cur_layout().target_resolution();
+            let current_preset = preset_name_for(target_width, target_height);
             let mut chosen_preset: Option<(u32, u32)> = None;
 
             egui::ComboBox::from_id_salt("res_preset_combo")
                 .selected_text(current_preset)
                 .width(190.0)
                 .show_ui(ui, |ui| {
-                    for &(name, pw, ph) in RES_PRESETS {
-                        if ui.selectable_label(name == current_preset, name).clicked()
-                            && pw > 0
-                            && ph > 0
+                    for &(preset_name, preset_width, preset_height) in RES_PRESETS {
+                        if ui
+                            .selectable_label(preset_name == current_preset, preset_name)
+                            .clicked()
+                            && preset_width > 0
+                            && preset_height > 0
                         {
-                            chosen_preset = Some((pw, ph));
+                            chosen_preset = Some((preset_width, preset_height));
                         }
                     }
                 });
 
-            if let Some((pw, ph)) = chosen_preset {
-                let lay = app.cur_layout_mut();
-                lay.res_w = pw.to_string();
-                lay.res_h = ph.to_string();
+            if let Some((preset_width, preset_height)) = chosen_preset {
+                let layout = app.cur_layout_mut();
+                layout.res_w = preset_width.to_string();
+                layout.res_h = preset_height.to_string();
                 app.engine.set_status(tr_fmt(
-                    lang,
+                    language,
                     "res_set",
-                    &[("w", &pw.to_string()), ("h", &ph.to_string())],
+                    &[
+                        ("w", &preset_width.to_string()),
+                        ("h", &preset_height.to_string()),
+                    ],
                 ));
                 app.refresh_overlay();
                 app.mark_worker_dirty();
             }
 
             ui.horizontal(|ui| {
-                ui.label(tr(lang, "width"));
-                let rw = ui.add(
+                ui.label(tr(language, "width"));
+                let width_response = ui.add(
                     egui::TextEdit::singleline(&mut app.cur_layout_mut().res_w).desired_width(54.0),
                 );
-                ui.label(tr(lang, "height"));
-                let rh = ui.add(
+                ui.label(tr(language, "height"));
+                let height_response = ui.add(
                     egui::TextEdit::singleline(&mut app.cur_layout_mut().res_h).desired_width(54.0),
                 );
-                if rw.changed() || rh.changed() {
+                if width_response.changed() || height_response.changed() {
                     app.refresh_overlay();
                     app.mark_worker_dirty();
                 }
-                if ui.button(tr(lang, "use_image_res")).clicked() {
+                if ui.button(tr(language, "use_image_res")).clicked() {
                     app.use_image_resolution();
                 }
             });
@@ -115,19 +122,21 @@ pub fn render(app: &mut BagbuddyApp, ui: &mut Ui) {
         ui.add_space(8.0);
 
         ui.vertical(|ui| {
-            ui.label(RichText::new(tr(lang, "hotkeys_title")).strong());
+            ui.label(RichText::new(tr(language, "hotkeys_title")).strong());
 
             if let Some(ref target) = app.capturing {
-                let name = match target {
-                    CaptureTarget::Hotkey(act) => hotkey_action_title(lang, act).to_string(),
-                    CaptureTarget::Layout(idx) => app
+                let target_name = match target {
+                    CaptureTarget::Hotkey(action_name) => {
+                        hotkey_action_title(language, action_name).to_string()
+                    }
+                    CaptureTarget::Layout(layout_index) => app
                         .engine
                         .layouts()
-                        .get(*idx)
-                        .map(|l| l.name.clone())
+                        .get(*layout_index)
+                        .map(|layout| layout.name.clone())
                         .unwrap_or_default(),
                 };
-                let hint = tr_fmt(lang, "capture_hint", &[("name", &name)]);
+                let hint = tr_fmt(language, "capture_hint", &[("name", &target_name)]);
                 egui::Frame::NONE
                     .fill(Color32::from_rgb(0xFF, 0xF3, 0xE0))
                     .inner_margin(egui::Margin::symmetric(6, 2))
@@ -138,8 +147,8 @@ pub fn render(app: &mut BagbuddyApp, ui: &mut Ui) {
                                 .strong(),
                         );
                     });
-            } else if let Some((ok, ref text, _)) = app.capture_feedback {
-                let color = if ok {
+            } else if let Some((succeeded, ref text, _)) = app.capture_feedback {
+                let color = if succeeded {
                     Color32::from_rgb(0x2E, 0x7D, 0x32)
                 } else {
                     Color32::from_rgb(0x75, 0x75, 0x75)
@@ -147,41 +156,42 @@ pub fn render(app: &mut BagbuddyApp, ui: &mut Ui) {
                 ui.label(RichText::new(text).color(color).strong());
             }
 
-            let mut to_capture: Option<String> = None;
+            let mut capture_action: Option<String> = None;
             egui::Grid::new("hotkey_bar_grid")
                 .spacing([8.0, 4.0])
                 .show(ui, |ui| {
-                    for (i, &act) in BOTTOM_BAR_HOTKEY_ACTIONS.iter().enumerate() {
+                    for (action_index, &action_name) in BOTTOM_BAR_HOTKEY_ACTIONS.iter().enumerate()
+                    {
                         ui.horizontal(|ui| {
-                            ui.label(hotkey_short_title(lang, act));
-                            let target = CaptureTarget::Hotkey(act.to_string());
-                            let raw = app
+                            ui.label(hotkey_short_title(language, action_name));
+                            let target = CaptureTarget::Hotkey(action_name.to_string());
+                            let raw_key_symbol = app
                                 .engine
                                 .hotkeys()
-                                .get(act)
-                                .map(|s| s.as_str())
+                                .get(action_name)
+                                .map(|symbol| symbol.as_str())
                                 .unwrap_or("");
                             if hotkey_chip_button(
                                 ui,
                                 app,
                                 &target,
-                                raw,
+                                raw_key_symbol,
                                 egui::vec2(46.0, 22.0),
                                 None,
                             )
                             .clicked()
                             {
-                                to_capture = Some(act.to_string());
+                                capture_action = Some(action_name.to_string());
                             }
                         });
-                        if (i + 1) % 6 == 0 {
+                        if (action_index + 1) % 6 == 0 {
                             ui.end_row();
                         }
                     }
                 });
 
-            if let Some(act) = to_capture {
-                app.begin_capture(CaptureTarget::Hotkey(act));
+            if let Some(action_name) = capture_action {
+                app.begin_capture(CaptureTarget::Hotkey(action_name));
             }
         });
     });

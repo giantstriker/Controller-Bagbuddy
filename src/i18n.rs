@@ -29,8 +29,8 @@ impl UiLang {
     }
 
     /// 容错解析语言代码（仅 `"en"` 映射为英文，其余回退中文）。
-    pub fn from_str_lossy(s: &str) -> Self {
-        if s.trim().eq_ignore_ascii_case("en") {
+    pub fn from_str_lossy(language_code: &str) -> Self {
+        if language_code.trim().eq_ignore_ascii_case("en") {
             UiLang::En
         } else {
             UiLang::Zh
@@ -55,10 +55,10 @@ pub fn load_ui_lang(app_dir: &Path) -> UiLang {
 }
 
 /// 将当前界面语言写入 `ui_lang.json`。
-pub fn save_ui_lang(app_dir: &Path, lang: UiLang) {
+pub fn save_ui_lang(app_dir: &Path, language: UiLang) {
     let path = app_dir.join("ui_lang.json");
     let data = UiLangFile {
-        lang: lang.as_str().to_string(),
+        lang: language.as_str().to_string(),
     };
     if let Ok(text) = serde_json::to_string_pretty(&data) {
         let _ = fs::write(path, text);
@@ -66,21 +66,21 @@ pub fn save_ui_lang(app_dir: &Path, lang: UiLang) {
 }
 
 /// 按语言查找静态翻译文本：英文缺失时回退中文，仍缺失时返回原键名。
-pub fn tr(lang: UiLang, key: &'static str) -> &'static str {
-    match lang {
+pub fn tr(language: UiLang, key: &'static str) -> &'static str {
+    match language {
         UiLang::Zh => tr_zh(key).unwrap_or(key),
         UiLang::En => tr_en(key).or_else(|| tr_zh(key)).unwrap_or(key),
     }
 }
 
 /// 查找翻译模板并将 `{name}` 占位符替换为给定参数。
-pub fn tr_fmt(lang: UiLang, key: &'static str, args: &[(&str, &str)]) -> String {
-    let mut s = tr(lang, key).to_string();
-    for (k, v) in args {
-        let needle = format!("{{{k}}}");
-        s = s.replace(&needle, v);
+pub fn tr_fmt(language: UiLang, key: &'static str, args: &[(&str, &str)]) -> String {
+    let mut formatted = tr(language, key).to_string();
+    for (placeholder_key, value) in args {
+        let needle = format!("{{{placeholder_key}}}");
+        formatted = formatted.replace(&needle, value);
     }
-    s
+    formatted
 }
 
 /// 全量国际化翻译键清单（供测试校验中英文字典完整性）。

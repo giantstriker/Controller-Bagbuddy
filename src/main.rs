@@ -17,17 +17,17 @@ const EMBEDDED_ICON_PNG: &[u8] = include_bytes!("../bagbuddy-icon-256.png");
 
 #[cfg(feature = "gui")]
 fn load_app_icon() -> Option<egui::IconData> {
-    let img = image::load_from_memory(EMBEDDED_ICON_PNG).ok()?.to_rgba8();
-    let (width, height) = img.dimensions();
+    let icon_image = image::load_from_memory(EMBEDDED_ICON_PNG).ok()?.to_rgba8();
+    let (width, height) = icon_image.dimensions();
     Some(egui::IconData {
-        rgba: img.into_raw(),
+        rgba: icon_image.into_raw(),
         width,
         height,
     })
 }
 
 #[cfg(feature = "gui")]
-fn configure_fonts(ctx: &egui::Context) {
+fn configure_fonts(egui_ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
 
     let candidates: &[&str] = if cfg!(windows) {
@@ -85,17 +85,17 @@ fn configure_fonts(ctx: &egui::Context) {
         }
     }
 
-    ctx.set_fonts(fonts);
+    egui_ctx.set_fonts(fonts);
 }
 
 #[cfg(feature = "gui")]
 fn run_gui() -> i32 {
     let app_dir = runtime_app_dir();
     let _ = std::env::set_current_dir(&app_dir);
-    let lang = load_ui_lang(&app_dir);
+    let ui_language = load_ui_lang(&app_dir);
 
     platform::set_windows_app_id();
-    platform::ensure_admin(lang);
+    platform::ensure_admin(ui_language);
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Controller Bagbuddy")
@@ -113,15 +113,15 @@ fn run_gui() -> i32 {
     match eframe::run_native(
         "Controller Bagbuddy",
         options,
-        Box::new(move |cc| {
-            cc.egui_ctx.set_visuals(egui::Visuals::light());
-            configure_fonts(&cc.egui_ctx);
-            Ok(Box::new(BagbuddyApp::new(app_dir, cc)))
+        Box::new(move |creation_context| {
+            creation_context.egui_ctx.set_visuals(egui::Visuals::light());
+            configure_fonts(&creation_context.egui_ctx);
+            Ok(Box::new(BagbuddyApp::new(app_dir, creation_context)))
         }),
     ) {
         Ok(()) => 0,
-        Err(e) => {
-            eprintln!("GUI error: {e}");
+        Err(err) => {
+            eprintln!("GUI error: {err}");
             1
         }
     }

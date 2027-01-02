@@ -8,13 +8,13 @@ pub const IS_WINDOWS: bool = false;
 
 pub fn set_windows_app_id() {}
 
-pub fn show_error_box(title: &str, msg: &str) {
-    eprintln!("[{title}] {msg}");
+pub fn show_error_box(title: &str, message: &str) {
+    eprintln!("[{title}] {message}");
 }
 
-pub fn ensure_admin(_lang: UiLang) {}
+pub fn ensure_admin(_language: UiLang) {}
 
-pub fn set_process_priority(_high: bool) {}
+pub fn set_process_priority(_high_priority: bool) {}
 
 pub fn screen_size() -> (i32, i32) {
     (1920, 1080)
@@ -24,13 +24,13 @@ pub fn get_cursor() -> Option<(i32, i32)> {
     Some((0, 0))
 }
 
-pub fn send_cursor(_tx: i32, _ty: i32) {}
+pub fn send_cursor(_target_x: i32, _target_y: i32) {}
 
-pub fn sample_screen_rgb(_sx: i32, _sy: i32) -> Option<(u8, u8, u8)> {
+pub fn sample_screen_rgb(_screen_x: i32, _screen_y: i32) -> Option<(u8, u8, u8)> {
     None
 }
 
-pub fn is_vk_down(_vk: u16) -> bool {
+pub fn is_vk_down(_virtual_key: u16) -> bool {
     false
 }
 

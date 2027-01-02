@@ -61,33 +61,37 @@ fn empty_step_result() -> BagbuddyStepResult {
     }
 }
 
-unsafe fn cstr_to_opt_str<'a>(ptr: *const c_char) -> Option<&'a str> {
-    if ptr.is_null() {
+unsafe fn cstr_to_opt_str<'a>(c_str_ptr: *const c_char) -> Option<&'a str> {
+    if c_str_ptr.is_null() {
         return None;
     }
-    CStr::from_ptr(ptr).to_str().ok()
+    CStr::from_ptr(c_str_ptr).to_str().ok()
 }
 
-fn point_from_opt(opt: Option<(i32, i32)>) -> BagbuddyPoint {
-    match opt {
-        Some((x, y)) => BagbuddyPoint { valid: 1, x, y },
+fn point_from_opt(screen_point: Option<(i32, i32)>) -> BagbuddyPoint {
+    match screen_point {
+        Some((screen_x, screen_y)) => BagbuddyPoint {
+            valid: 1,
+            x: screen_x,
+            y: screen_y,
+        },
         None => invalid_point(),
     }
 }
 
-/// 从指定配置目录创建引擎句柄（`app_dir` 为空时使用默认运行目录）。
+/// 从指定配置目录创建引擎句柄（`app_dir_utf8` 为空时使用默认运行目录）。
 ///
 /// # Safety
-/// `app_dir` 必须为 NULL 或指向有效的以 NUL 结尾的 UTF-8 C 字符串。
+/// `app_dir_utf8` 必须为 NULL 或指向有效的以 NUL 结尾的 UTF-8 C 字符串。
 #[no_mangle]
-pub unsafe extern "C" fn bagbuddy_create(app_dir: *const c_char) -> *mut BagbuddyHandle {
+pub unsafe extern "C" fn bagbuddy_create(app_dir_utf8: *const c_char) -> *mut BagbuddyHandle {
     catch_unwind(AssertUnwindSafe(|| {
-        let dir = match cstr_to_opt_str(app_dir) {
-            Some(s) if !s.trim().is_empty() => PathBuf::from(s),
+        let app_dir = match cstr_to_opt_str(app_dir_utf8) {
+            Some(dir_text) if !dir_text.trim().is_empty() => PathBuf::from(dir_text),
             _ => runtime_app_dir(),
         };
         let handle = Box::new(BagbuddyHandle {
-            engine: BagbuddyEngine::new(dir),
+            engine: BagbuddyEngine::new(app_dir),
         });
         Box::into_raw(handle)
     }))
@@ -97,14 +101,16 @@ pub unsafe extern "C" fn bagbuddy_create(app_dir: *const c_char) -> *mut Bagbudd
 /// 从 UTF-8 JSON 字符串创建内存态引擎句柄（失败返回 NULL）。
 ///
 /// # Safety
-/// `json` 必须为 NULL 或指向有效的以 NUL 结尾的 UTF-8 C 字符串。
+/// `profile_json_utf8` 必须为 NULL 或指向有效的以 NUL 结尾的 UTF-8 C 字符串。
 #[no_mangle]
-pub unsafe extern "C" fn bagbuddy_create_from_json(json: *const c_char) -> *mut BagbuddyHandle {
+pub unsafe extern "C" fn bagbuddy_create_from_json(
+    profile_json_utf8: *const c_char,
+) -> *mut BagbuddyHandle {
     catch_unwind(AssertUnwindSafe(|| {
-        let Some(text) = cstr_to_opt_str(json) else {
+        let Some(profile_json) = cstr_to_opt_str(profile_json_utf8) else {
             return ptr::null_mut();
         };
-        match BagbuddyEngine::from_json(text) {
+        match BagbuddyEngine::from_json(profile_json) {
             Ok(engine) => Box::into_raw(Box::new(BagbuddyHandle { engine })),
             Err(_) => ptr::null_mut(),
         }
@@ -129,21 +135,21 @@ pub unsafe extern "C" fn bagbuddy_destroy(handle: *mut BagbuddyHandle) {
 /// 按名称加载配置文件（成功返回 1，失败返回 0）。
 ///
 /// # Safety
-/// `handle` 须为 NULL 或有效可变句柄；`name` 须为 NULL 或有效的 NUL 结尾 C 字符串。
+/// `handle` 须为 NULL 或有效可变句柄；`profile_name_utf8` 须为 NULL 或有效的 NUL 结尾 C 字符串。
 #[no_mangle]
 pub unsafe extern "C" fn bagbuddy_load_profile(
     handle: *mut BagbuddyHandle,
-    name: *const c_char,
+    profile_name_utf8: *const c_char,
 ) -> i32 {
     if handle.is_null() {
         return 0;
     }
     catch_unwind(AssertUnwindSafe(|| {
-        let Some(name_str) = cstr_to_opt_str(name) else {
+        let Some(profile_name) = cstr_to_opt_str(profile_name_utf8) else {
             return 0;
         };
-        let h = &mut *handle;
-        if h.engine.load_profile(name_str).is_ok() {
+        let handle_ref = &mut *handle;
+        if handle_ref.engine.load_profile(profile_name).is_ok() {
             1
         } else {
             0
@@ -162,8 +168,8 @@ pub unsafe extern "C" fn bagbuddy_save_profile(handle: *mut BagbuddyHandle) -> i
         return 0;
     }
     catch_unwind(AssertUnwindSafe(|| {
-        let h = &*handle;
-        if h.engine.save_profile().is_ok() {
+        let handle_ref = &*handle;
+        if handle_ref.engine.save_profile().is_ok() {
             1
         } else {
             0
@@ -182,9 +188,14 @@ pub unsafe extern "C" fn bagbuddy_export_json(handle: *const BagbuddyHandle) -> 
         return ptr::null_mut();
     }
     catch_unwind(AssertUnwindSafe(|| {
-        let h = &*handle;
-        match h.engine.export_json().ok().and_then(|s| CString::new(s).ok()) {
-            Some(cstr) => cstr.into_raw(),
+        let handle_ref = &*handle;
+        match handle_ref
+            .engine
+            .export_json()
+            .ok()
+            .and_then(|json_text| CString::new(json_text).ok())
+        {
+            Some(c_string) => c_string.into_raw(),
             None => ptr::null_mut(),
         }
     }))
@@ -194,14 +205,14 @@ pub unsafe extern "C" fn bagbuddy_export_json(handle: *const BagbuddyHandle) -> 
 /// 释放由 `bagbuddy_export_json` 返回的字符串内存（NULL 安全）。
 ///
 /// # Safety
-/// `ptr` 必须为 NULL 或由 `bagbuddy_export_json` 分配且尚未释放的指针。
+/// `utf8_string` 必须为 NULL 或由 `bagbuddy_export_json` 分配且尚未释放的指针。
 #[no_mangle]
-pub unsafe extern "C" fn bagbuddy_free_string(ptr: *mut c_char) {
-    if ptr.is_null() {
+pub unsafe extern "C" fn bagbuddy_free_string(utf8_string: *mut c_char) {
+    if utf8_string.is_null() {
         return;
     }
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        drop(CString::from_raw(ptr));
+        drop(CString::from_raw(utf8_string));
     }));
 }
 
@@ -228,12 +239,15 @@ pub unsafe extern "C" fn bagbuddy_current_layout(handle: *const BagbuddyHandle) 
 /// # Safety
 /// `handle` 必须为 NULL 或有效可变句柄指针。
 #[no_mangle]
-pub unsafe extern "C" fn bagbuddy_switch_layout(handle: *mut BagbuddyHandle, idx: usize) -> i32 {
+pub unsafe extern "C" fn bagbuddy_switch_layout(
+    handle: *mut BagbuddyHandle,
+    layout_index: usize,
+) -> i32 {
     if handle.is_null() {
         return 0;
     }
     catch_unwind(AssertUnwindSafe(|| {
-        if (&mut *handle).engine.switch_layout(idx) {
+        if (&mut *handle).engine.switch_layout(layout_index) {
             1
         } else {
             0
@@ -265,12 +279,15 @@ pub unsafe extern "C" fn bagbuddy_current_region(handle: *const BagbuddyHandle) 
 /// # Safety
 /// `handle` 必须为 NULL 或有效可变句柄指针。
 #[no_mangle]
-pub unsafe extern "C" fn bagbuddy_select_region(handle: *mut BagbuddyHandle, idx: usize) -> i32 {
+pub unsafe extern "C" fn bagbuddy_select_region(
+    handle: *mut BagbuddyHandle,
+    region_index: usize,
+) -> i32 {
     if handle.is_null() {
         return 0;
     }
     catch_unwind(AssertUnwindSafe(|| {
-        if (&mut *handle).engine.select_region(idx) {
+        if (&mut *handle).engine.select_region(region_index) {
             1
         } else {
             0
@@ -286,19 +303,19 @@ pub unsafe extern "C" fn bagbuddy_select_region(handle: *mut BagbuddyHandle, idx
 #[no_mangle]
 pub unsafe extern "C" fn bagbuddy_set_image_size(
     handle: *mut BagbuddyHandle,
-    width: u32,
-    height: u32,
+    image_width: u32,
+    image_height: u32,
 ) {
     if handle.is_null() {
         return;
     }
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        let size = if width > 0 && height > 0 {
-            Some((width, height))
+        let image_size = if image_width > 0 && image_height > 0 {
+            Some((image_width, image_height))
         } else {
             None
         };
-        (&mut *handle).engine.set_image_size(size);
+        (&mut *handle).engine.set_image_size(image_size);
     }));
 }
 
@@ -338,23 +355,23 @@ pub unsafe extern "C" fn bagbuddy_set_overlay(handle: *mut BagbuddyHandle, enabl
     }));
 }
 
-/// 按 `(dcol, drow)` 步进格子，返回状态码、目标索引与映射屏幕坐标。
+/// 按 `(delta_col, delta_row)` 步进格子，返回状态码、目标索引与映射屏幕坐标。
 ///
 /// # Safety
 /// `handle` 必须为 NULL 或有效可变句柄指针。
 #[no_mangle]
 pub unsafe extern "C" fn bagbuddy_step(
     handle: *mut BagbuddyHandle,
-    dcol: i32,
-    drow: i32,
+    delta_col: i32,
+    delta_row: i32,
 ) -> BagbuddyStepResult {
     if handle.is_null() {
         return empty_step_result();
     }
     catch_unwind(AssertUnwindSafe(|| {
-        let eng = &mut (&mut *handle).engine;
-        let outcome = eng.step(dcol as isize, drow as isize);
-        let (sx, sy) = eng.current_screen_point().unwrap_or((0, 0));
+        let engine = &mut (&mut *handle).engine;
+        let outcome = engine.step(delta_col as isize, delta_row as isize);
+        let (screen_x, screen_y) = engine.current_screen_point().unwrap_or((0, 0));
         match outcome {
             StepOutcome::Moved {
                 region_idx,
@@ -368,15 +385,15 @@ pub unsafe extern "C" fn bagbuddy_step(
                 },
                 region_idx,
                 cell_index,
-                screen_x: sx,
-                screen_y: sy,
+                screen_x,
+                screen_y,
             },
             StepOutcome::BlockedAtEdge => BagbuddyStepResult {
                 status: BAGBUDDY_STEP_BLOCKED,
-                region_idx: eng.current_region_index(),
-                cell_index: eng.current_cell_index(),
-                screen_x: sx,
-                screen_y: sy,
+                region_idx: engine.current_region_index(),
+                cell_index: engine.current_cell_index(),
+                screen_x,
+                screen_y,
             },
             StepOutcome::Empty => empty_step_result(),
         }
@@ -427,7 +444,7 @@ pub unsafe extern "C" fn bagbuddy_detect_layout(handle: *mut BagbuddyHandle) -> 
     }
     catch_unwind(AssertUnwindSafe(|| {
         match (&mut *handle).engine.detect_layout_once() {
-            Some(idx) => idx as i32,
+            Some(layout_index) => layout_index as i32,
             None => -1,
         }
     }))

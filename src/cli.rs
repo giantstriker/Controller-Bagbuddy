@@ -47,43 +47,66 @@ fn attach_parent_console_if_needed() {
 #[cfg(not(windows))]
 fn attach_parent_console_if_needed() {}
 
-fn point_json(pt: Option<(i32, i32)>) -> Value {
-    match pt {
-        Some((x, y)) => json!({ "valid": true, "x": x, "y": y }),
+fn point_json(screen_point: Option<(i32, i32)>) -> Value {
+    match screen_point {
+        Some((screen_x, screen_y)) => json!({ "valid": true, "x": screen_x, "y": screen_y }),
         None => json!({ "valid": false, "x": 0, "y": 0 }),
     }
 }
 
-fn attach_id(mut resp: Value, req_id: Option<&Value>) -> Value {
-    if let (Some(id), Some(obj)) = (req_id, resp.as_object_mut()) {
+fn attach_id(mut response: Value, request_id: Option<&Value>) -> Value {
+    if let (Some(id), Some(obj)) = (request_id, response.as_object_mut()) {
         obj.insert("id".to_string(), id.clone());
     }
-    resp
+    response
+}
+
+fn read_str_field<'a>(request: &'a Value, keys: &[&str]) -> Option<&'a str> {
+    keys.iter()
+        .find_map(|key| request.get(*key).and_then(|value| value.as_str()))
+}
+
+fn read_u64_field(request: &Value, keys: &[&str]) -> Option<u64> {
+    keys.iter()
+        .find_map(|key| request.get(*key).and_then(|value| value.as_u64()))
+}
+
+fn read_i64_field(request: &Value, keys: &[&str]) -> Option<i64> {
+    keys.iter()
+        .find_map(|key| request.get(*key).and_then(|value| value.as_i64()))
+}
+
+fn read_bool_field(request: &Value, keys: &[&str]) -> Option<bool> {
+    keys.iter()
+        .find_map(|key| request.get(*key).and_then(|value| value.as_bool()))
 }
 
 /// 处理单行 JSON-RPC 请求并返回 `(单行 JSON 响应, 是否退出)`。
-pub fn handle_rpc_line(engine: &mut BagbuddyEngine, line: &str) -> (String, bool) {
-    let trimmed = line.trim();
+pub fn handle_rpc_line(engine: &mut BagbuddyEngine, request_line: &str) -> (String, bool) {
+    let trimmed = request_line.trim();
     if trimmed.is_empty() {
-        let err = json!({ "ok": false, "error": "empty request" });
-        return (err.to_string(), false);
+        let error_resp = json!({ "ok": false, "error": "empty request" });
+        return (error_resp.to_string(), false);
     }
 
-    let req: Value = match serde_json::from_str(trimmed) {
-        Ok(v) => v,
-        Err(e) => {
-            let err = json!({ "ok": false, "error": format!("invalid json: {e}") });
-            return (err.to_string(), false);
+    let request: Value = match serde_json::from_str(trimmed) {
+        Ok(value) => value,
+        Err(err) => {
+            let error_resp = json!({ "ok": false, "error": format!("invalid json: {err}") });
+            return (error_resp.to_string(), false);
         }
     };
 
-    let req_id = req.get("id");
-    let Some(cmd) = req.get("cmd").and_then(|v| v.as_str()) else {
-        let err = attach_id(json!({ "ok": false, "error": "missing `cmd` string field" }), req_id);
-        return (err.to_string(), false);
+    let request_id = request.get("id");
+    let Some(command) = request.get("cmd").and_then(|value| value.as_str()) else {
+        let error_resp = attach_id(
+            json!({ "ok": false, "error": "missing `cmd` string field" }),
+            request_id,
+        );
+        return (error_resp.to_string(), false);
     };
 
-    let (resp, should_quit) = match cmd {
+    let (response, should_quit) = match command {
         "status" => (
             json!({
                 "ok": true,
@@ -106,8 +129,8 @@ pub fn handle_rpc_line(engine: &mut BagbuddyEngine, line: &str) -> (String, bool
             }),
             false,
         ),
-        "load_profile" => match req.get("name").and_then(|v| v.as_str()) {
-            Some(name) => match engine.load_profile(name) {
+        "load_profile" => match read_str_field(&request, &["profile_name", "name"]) {
+            Some(profile_name) => match engine.load_profile(profile_name) {
                 Ok(()) => (
                     json!({
                         "ok": true,
@@ -116,8 +139,8 @@ pub fn handle_rpc_line(engine: &mut BagbuddyEngine, line: &str) -> (String, bool
                     }),
                     false,
                 ),
-                Err(e) => (
-                    json!({ "ok": false, "cmd": "load_profile", "error": e }),
+                Err(err) => (
+                    json!({ "ok": false, "cmd": "load_profile", "error": err }),
                     false,
                 ),
             },
@@ -135,8 +158,8 @@ pub fn handle_rpc_line(engine: &mut BagbuddyEngine, line: &str) -> (String, bool
                 }),
                 false,
             ),
-            Err(e) => (
-                json!({ "ok": false, "cmd": "save_profile", "error": e }),
+            Err(err) => (
+                json!({ "ok": false, "cmd": "save_profile", "error": err }),
                 false,
             ),
         },
@@ -148,10 +171,10 @@ pub fn handle_rpc_line(engine: &mut BagbuddyEngine, line: &str) -> (String, bool
             }),
             false,
         ),
-        "switch_layout" => match req.get("idx").and_then(|v| v.as_u64()) {
-            Some(idx) => {
-                let idx = idx as usize;
-                if engine.switch_layout(idx) {
+        "switch_layout" => match read_u64_field(&request, &["layout_index", "index", "idx"]) {
+            Some(raw_layout_index) => {
+                let layout_index = raw_layout_index as usize;
+                if engine.switch_layout(layout_index) {
                     (
                         json!({
                             "ok": true,
@@ -173,10 +196,10 @@ pub fn handle_rpc_line(engine: &mut BagbuddyEngine, line: &str) -> (String, bool
                 false,
             ),
         },
-        "select_region" => match req.get("idx").and_then(|v| v.as_u64()) {
-            Some(idx) => {
-                let idx = idx as usize;
-                if engine.select_region(idx) {
+        "select_region" => match read_u64_field(&request, &["region_index", "index", "idx"]) {
+            Some(raw_region_index) => {
+                let region_index = raw_region_index as usize;
+                if engine.select_region(region_index) {
                     (
                         json!({
                             "ok": true,
@@ -199,10 +222,10 @@ pub fn handle_rpc_line(engine: &mut BagbuddyEngine, line: &str) -> (String, bool
             ),
         },
         "step" => {
-            let dcol = req.get("dcol").and_then(|v| v.as_i64()).unwrap_or(0) as isize;
-            let drow = req.get("drow").and_then(|v| v.as_i64()).unwrap_or(0) as isize;
-            let outcome = engine.step(dcol, drow);
-            let (outcome_str, switched_region) = match outcome {
+            let delta_col = read_i64_field(&request, &["delta_col", "dcol"]).unwrap_or(0) as isize;
+            let delta_row = read_i64_field(&request, &["delta_row", "drow"]).unwrap_or(0) as isize;
+            let outcome = engine.step(delta_col, delta_row);
+            let (outcome_label, switched_region) = match outcome {
                 StepOutcome::Moved {
                     switched_region: true,
                     ..
@@ -218,7 +241,7 @@ pub fn handle_rpc_line(engine: &mut BagbuddyEngine, line: &str) -> (String, bool
                 json!({
                     "ok": true,
                     "cmd": "step",
-                    "outcome": outcome_str,
+                    "outcome": outcome_label,
                     "switched_region": switched_region,
                     "region_idx": engine.current_region_index(),
                     "cell_index": engine.current_cell_index(),
@@ -228,12 +251,12 @@ pub fn handle_rpc_line(engine: &mut BagbuddyEngine, line: &str) -> (String, bool
             )
         }
         "move_to_current" => {
-            let pt = engine.move_to_current();
+            let screen_point = engine.move_to_current();
             (
                 json!({
                     "ok": true,
                     "cmd": "move_to_current",
-                    "point": point_json(pt),
+                    "point": point_json(screen_point),
                 }),
                 false,
             )
@@ -246,9 +269,9 @@ pub fn handle_rpc_line(engine: &mut BagbuddyEngine, line: &str) -> (String, bool
             }),
             false,
         ),
-        "set_mouse" => match req.get("on").and_then(|v| v.as_bool()) {
-            Some(on) => {
-                engine.set_mouse_active(on);
+        "set_mouse" => match read_bool_field(&request, &["enabled", "on"]) {
+            Some(enabled) => {
+                engine.set_mouse_active(enabled);
                 (
                     json!({ "ok": true, "cmd": "set_mouse", "mouse_on": engine.is_mouse_active() }),
                     false,
@@ -259,9 +282,9 @@ pub fn handle_rpc_line(engine: &mut BagbuddyEngine, line: &str) -> (String, bool
                 false,
             ),
         },
-        "set_overlay" => match req.get("on").and_then(|v| v.as_bool()) {
-            Some(on) => {
-                engine.set_overlay(on);
+        "set_overlay" => match read_bool_field(&request, &["enabled", "on"]) {
+            Some(enabled) => {
+                engine.set_overlay(enabled);
                 (
                     json!({ "ok": true, "cmd": "set_overlay", "overlay_on": engine.is_overlay_active() }),
                     false,
@@ -272,9 +295,9 @@ pub fn handle_rpc_line(engine: &mut BagbuddyEngine, line: &str) -> (String, bool
                 false,
             ),
         },
-        "set_cross_region" => match req.get("on").and_then(|v| v.as_bool()) {
-            Some(on) => {
-                engine.set_cross_region(on);
+        "set_cross_region" => match read_bool_field(&request, &["enabled", "on"]) {
+            Some(enabled) => {
+                engine.set_cross_region(enabled);
                 (
                     json!({ "ok": true, "cmd": "set_cross_region", "cross_region": engine.is_cross_region() }),
                     false,
@@ -286,9 +309,15 @@ pub fn handle_rpc_line(engine: &mut BagbuddyEngine, line: &str) -> (String, bool
             ),
         },
         "set_image_size" => {
-            let w = req.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-            let h = req.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-            engine.set_image_size(if w > 0 && h > 0 { Some((w, h)) } else { None });
+            let image_width =
+                read_u64_field(&request, &["image_width", "width", "w"]).unwrap_or(0) as u32;
+            let image_height =
+                read_u64_field(&request, &["image_height", "height", "h"]).unwrap_or(0) as u32;
+            engine.set_image_size(if image_width > 0 && image_height > 0 {
+                Some((image_width, image_height))
+            } else {
+                None
+            });
             (
                 json!({
                     "ok": true,
@@ -311,27 +340,27 @@ pub fn handle_rpc_line(engine: &mut BagbuddyEngine, line: &str) -> (String, bool
             )
         }
         "export_json" => match serde_json::to_value(engine.profile_payload()) {
-            Ok(profile_val) => (
+            Ok(profile_value) => (
                 json!({
                     "ok": true,
                     "cmd": "export_json",
-                    "profile": profile_val,
+                    "profile": profile_value,
                 }),
                 false,
             ),
-            Err(e) => (
-                json!({ "ok": false, "cmd": "export_json", "error": e.to_string() }),
+            Err(err) => (
+                json!({ "ok": false, "cmd": "export_json", "error": err.to_string() }),
                 false,
             ),
         },
         "quit" => (json!({ "ok": true, "cmd": "quit" }), true),
-        other => (
-            json!({ "ok": false, "error": format!("unknown cmd: {other}") }),
+        unknown_cmd => (
+            json!({ "ok": false, "error": format!("unknown cmd: {unknown_cmd}") }),
             false,
         ),
     };
 
-    (attach_id(resp, req_id).to_string(), should_quit)
+    (attach_id(response, request_id).to_string(), should_quit)
 }
 
 /// 运行基于标准输入/输出的逐行 JSON-RPC 桥接循环。
@@ -339,18 +368,18 @@ pub fn run_json_rpc_stdio(app_dir: PathBuf) -> i32 {
     let mut engine = BagbuddyEngine::new(app_dir);
     let stdin = io::stdin();
     let stdout = io::stdout();
-    let mut out = stdout.lock();
+    let mut stdout_lock = stdout.lock();
 
-    for line_res in stdin.lock().lines() {
-        let Ok(line) = line_res else {
+    for line_result in stdin.lock().lines() {
+        let Ok(request_line) = line_result else {
             break;
         };
-        if line.trim().is_empty() {
+        if request_line.trim().is_empty() {
             continue;
         }
-        let (resp, should_quit) = handle_rpc_line(&mut engine, &line);
+        let (response_line, should_quit) = handle_rpc_line(&mut engine, &request_line);
         // Flush immediately after every line to avoid pipe deadlocks with interactive clients.
-        if writeln!(out, "{resp}").is_err() || out.flush().is_err() {
+        if writeln!(stdout_lock, "{response_line}").is_err() || stdout_lock.flush().is_err() {
             break;
         }
         if should_quit {
@@ -388,15 +417,18 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    let items: Vec<String> = args.into_iter().map(|s| s.as_ref().to_string()).collect();
+    let arg_list: Vec<String> = args
+        .into_iter()
+        .map(|arg| arg.as_ref().to_string())
+        .collect();
     let mut mode = CliMode::None;
     let mut custom_app_dir: Option<PathBuf> = None;
     let mut headless_mouse = false;
     let mut headless_overlay = false;
 
-    let mut i = 0;
-    while i < items.len() {
-        match items[i].as_str() {
+    let mut arg_index = 0;
+    while arg_index < arg_list.len() {
+        match arg_list[arg_index].as_str() {
             "--version" | "-V" => mode = CliMode::Version,
             "--help" | "-h" => mode = CliMode::Help,
             "--dump-json" => mode = CliMode::DumpJson,
@@ -404,13 +436,13 @@ where
             "--headless" => mode = CliMode::Headless,
             "--mouse" => headless_mouse = true,
             "--overlay" => headless_overlay = true,
-            "--app-dir" if i + 1 < items.len() => {
-                custom_app_dir = Some(PathBuf::from(&items[i + 1]));
-                i += 1;
+            "--app-dir" if arg_index + 1 < arg_list.len() => {
+                custom_app_dir = Some(PathBuf::from(&arg_list[arg_index + 1]));
+                arg_index += 1;
             }
             _ => {}
         }
-        i += 1;
+        arg_index += 1;
     }
 
     if mode == CliMode::None {
@@ -420,7 +452,7 @@ where
     attach_parent_console_if_needed();
     let app_dir = custom_app_dir.unwrap_or_else(runtime_app_dir);
 
-    let code = match mode {
+    let exit_code = match mode {
         CliMode::Version => {
             println!("Controller-Bagbuddy {}", env!("CARGO_PKG_VERSION"));
             0
@@ -446,8 +478,8 @@ where
                     println!("{text}");
                     0
                 }
-                Err(e) => {
-                    eprintln!("export error: {e}");
+                Err(err) => {
+                    eprintln!("export error: {err}");
                     1
                 }
             }
@@ -457,5 +489,5 @@ where
         CliMode::None => 0,
     };
 
-    CliAction::Exit(code)
+    CliAction::Exit(exit_code)
 }

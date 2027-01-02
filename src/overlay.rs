@@ -23,35 +23,44 @@ pub struct OverlaySnapshot {
 
 impl OverlaySnapshot {
     /// 根据当前界面布局、选中大区索引与参考截图尺寸构建屏幕坐标系下的绘制快照。
-    pub fn from_layout(lay: &Layout, cur_region: usize, img_size: Option<(u32, u32)>) -> Self {
-        let (tw, th) = lay.target_resolution();
-        let mut regions = Vec::with_capacity(lay.regions.len());
-        for (i, reg) in lay.regions.iter().enumerate() {
-            let (cols, rows, cw, ch) = reg.cell_metrics();
+    pub fn from_layout(
+        layout: &Layout,
+        current_region_index: usize,
+        image_size: Option<(u32, u32)>,
+    ) -> Self {
+        let (target_width, target_height) = layout.target_resolution();
+        let mut regions = Vec::with_capacity(layout.regions.len());
+        for (region_index, region) in layout.regions.iter().enumerate() {
+            let (cols, rows, cell_width, cell_height) = region.cell_metrics();
             // Match compute_region's 3-decimal step rounding so screen coordinates stay identical.
-            let step_x = round3(cw);
-            let step_y = round3(ch);
-            let (x1, y1) = lay.scale_to_screen(reg.rx1, reg.ry1, img_size);
-            let (x2, y2) = lay.scale_to_screen(reg.rx2, reg.ry2, img_size);
+            let step_x = round3(cell_width);
+            let step_y = round3(cell_height);
+            let (x1, y1) = layout.scale_to_screen(region.rx1, region.ry1, image_size);
+            let (x2, y2) = layout.scale_to_screen(region.rx2, region.ry2, image_size);
             let mut v_lines = Vec::with_capacity(cols.saturating_sub(1));
-            for c in 1..cols {
-                let (xx, _) = lay.scale_to_screen(reg.rx1 + c as f64 * step_x, reg.ry1, img_size);
-                v_lines.push(xx.round() as i32);
+            for col in 1..cols {
+                let (screen_x, _) =
+                    layout.scale_to_screen(region.rx1 + col as f64 * step_x, region.ry1, image_size);
+                v_lines.push(screen_x.round() as i32);
             }
             let mut h_lines = Vec::with_capacity(rows.saturating_sub(1));
-            for r in 1..rows {
-                let (_, yy) = lay.scale_to_screen(reg.rx1, reg.ry1 + r as f64 * step_y, img_size);
-                h_lines.push(yy.round() as i32);
+            for row in 1..rows {
+                let (_, screen_y) =
+                    layout.scale_to_screen(region.rx1, region.ry1 + row as f64 * step_y, image_size);
+                h_lines.push(screen_y.round() as i32);
             }
             regions.push(OverlayRegionDraw {
-                active: i == cur_region,
+                active: region_index == current_region_index,
                 x1: x1.round() as i32,
                 y1: y1.round() as i32,
                 x2: x2.round() as i32,
                 y2: y2.round() as i32,
                 v_lines,
                 h_lines,
-                label: format!("{} / {}  {}x{}  {}×{}", lay.name, reg.name, cols, rows, tw, th),
+                label: format!(
+                    "{} / {}  {}x{}  {}×{}",
+                    layout.name, region.name, cols, rows, target_width, target_height
+                ),
             });
         }
         Self { regions }
@@ -93,15 +102,15 @@ mod win_impl {
     const WM_OVERLAY_PIN: u32 = WM_APP + 4;
     const TIMER_KEEP_TOP: usize = 1;
 
-    fn to_wide(s: &str) -> Vec<u16> {
-        OsStr::new(s)
+    fn to_wide(text: &str) -> Vec<u16> {
+        OsStr::new(text)
             .encode_wide()
             .chain(std::iter::once(0))
             .collect()
     }
 
-    fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
-        (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
+    fn rgb(red: u8, green: u8, blue: u8) -> COLORREF {
+        (red as u32) | ((green as u32) << 8) | ((blue as u32) << 16)
     }
 
     struct SharedState {
@@ -147,9 +156,9 @@ mod win_impl {
             }
         }
 
-        pub fn show(&self, snap: OverlaySnapshot) {
+        pub fn show(&self, snapshot: OverlaySnapshot) {
             if let Ok(mut guard) = self.state.snapshot.lock() {
-                *guard = snap;
+                *guard = snapshot;
             }
             self.state.visible.store(true, Ordering::Release);
             if let Some(hwnd) = self.hwnd() {
@@ -159,9 +168,9 @@ mod win_impl {
             }
         }
 
-        pub fn update(&self, snap: OverlaySnapshot) {
+        pub fn update(&self, snapshot: OverlaySnapshot) {
             if let Ok(mut guard) = self.state.snapshot.lock() {
-                *guard = snap;
+                *guard = snapshot;
             }
             if self.state.visible.load(Ordering::Acquire) {
                 if let Some(hwnd) = self.hwnd() {
@@ -217,15 +226,15 @@ mod win_impl {
 
     fn pin_hwnd_top(hwnd: HWND) {
         unsafe {
-            let sw = GetSystemMetrics(SM_CXSCREEN).max(1);
-            let sh = GetSystemMetrics(SM_CYSCREEN).max(1);
+            let screen_width = GetSystemMetrics(SM_CXSCREEN).max(1);
+            let screen_height = GetSystemMetrics(SM_CYSCREEN).max(1);
             SetWindowPos(
                 hwnd,
                 HWND_TOPMOST,
                 0,
                 0,
-                sw,
-                sh,
+                screen_width,
+                screen_height,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
             // Second Z-order reinforcement resists borderless fullscreen windows reclaiming topmost.
@@ -243,15 +252,15 @@ mod win_impl {
 
     fn run_overlay_loop(hwnd_out: Arc<AtomicIsize>, state: Arc<SharedState>) {
         unsafe {
-            let hinst = GetModuleHandleW(std::ptr::null());
+            let instance_handle = GetModuleHandleW(std::ptr::null());
             let class_name = to_wide("BagbuddyOverlayClass");
-            let wc = WNDCLASSEXW {
+            let window_class = WNDCLASSEXW {
                 cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
                 style: 0,
                 lpfnWndProc: Some(wnd_proc),
                 cbClsExtra: 0,
                 cbWndExtra: 0,
-                hInstance: hinst,
+                hInstance: instance_handle,
                 hIcon: std::ptr::null_mut(),
                 hCursor: std::ptr::null_mut(),
                 hbrBackground: std::ptr::null_mut(),
@@ -259,10 +268,10 @@ mod win_impl {
                 lpszClassName: class_name.as_ptr(),
                 hIconSm: std::ptr::null_mut(),
             };
-            RegisterClassExW(&wc);
+            RegisterClassExW(&window_class);
 
-            let sw = GetSystemMetrics(SM_CXSCREEN).max(1);
-            let sh = GetSystemMetrics(SM_CYSCREEN).max(1);
+            let screen_width = GetSystemMetrics(SM_CXSCREEN).max(1);
+            let screen_height = GetSystemMetrics(SM_CYSCREEN).max(1);
             // WS_EX_LAYERED + WS_EX_TRANSPARENT + LWA_COLORKEY yields a click-through,
             // non-focus-stealing topmost overlay where pure black RGB(0,0,0) is transparent.
             let ex_style = WS_EX_LAYERED
@@ -278,11 +287,11 @@ mod win_impl {
                 WS_POPUP,
                 0,
                 0,
-                sw,
-                sh,
+                screen_width,
+                screen_height,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
-                hinst,
+                instance_handle,
                 std::ptr::null(),
             );
             if hwnd.is_null() {
@@ -313,11 +322,11 @@ mod win_impl {
 
     unsafe extern "system" fn wnd_proc(
         hwnd: HWND,
-        msg: u32,
+        message: u32,
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
-        match msg {
+        match message {
             WM_ERASEBKGND => 1,
             WM_OVERLAY_SHOW => {
                 ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -341,33 +350,33 @@ mod win_impl {
             }
             WM_TIMER => {
                 if wparam == TIMER_KEEP_TOP {
-                    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const SharedState;
-                    if !ptr.is_null() && (*ptr).visible.load(Ordering::Acquire) {
+                    let state_ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const SharedState;
+                    if !state_ptr.is_null() && (*state_ptr).visible.load(Ordering::Acquire) {
                         pin_hwnd_top(hwnd);
                     }
                 }
                 0
             }
             WM_PAINT => {
-                let mut ps: PAINTSTRUCT = std::mem::zeroed();
-                let hdc = BeginPaint(hwnd, &mut ps);
-                let mut rc: RECT = std::mem::zeroed();
-                GetClientRect(hwnd, &mut rc);
-                let w = (rc.right - rc.left).max(1);
-                let h = (rc.bottom - rc.top).max(1);
+                let mut paint_struct: PAINTSTRUCT = std::mem::zeroed();
+                let hdc = BeginPaint(hwnd, &mut paint_struct);
+                let mut client_rect: RECT = std::mem::zeroed();
+                GetClientRect(hwnd, &mut client_rect);
+                let width = (client_rect.right - client_rect.left).max(1);
+                let height = (client_rect.bottom - client_rect.top).max(1);
 
                 let mem_dc = CreateCompatibleDC(hdc);
-                let mem_bmp = CreateCompatibleBitmap(hdc, w, h);
+                let mem_bmp = CreateCompatibleBitmap(hdc, width, height);
                 let old_bmp = SelectObject(mem_dc, mem_bmp);
 
                 // Fill with the transparent color key (RGB 0,0,0) so non-line areas stay click-through.
                 let black_brush = CreateSolidBrush(rgb(0, 0, 0));
-                FillRect(mem_dc, &rc, black_brush);
+                FillRect(mem_dc, &client_rect, black_brush);
                 DeleteObject(black_brush);
 
-                let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const SharedState;
-                if !ptr.is_null() {
-                    if let Ok(snap) = (*ptr).snapshot.lock() {
+                let state_ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const SharedState;
+                if !state_ptr.is_null() {
+                    if let Ok(snapshot) = (*state_ptr).snapshot.lock() {
                         let font_name = to_wide("Microsoft YaHei");
                         let font = CreateFontW(
                             -14,
@@ -388,40 +397,46 @@ mod win_impl {
                         let old_font = SelectObject(mem_dc, font);
                         SetBkMode(mem_dc, TRANSPARENT as i32);
 
-                        for reg in &snap.regions {
-                            let color = if reg.active {
+                        for region in &snapshot.regions {
+                            let color = if region.active {
                                 rgb(0x00, 0xE6, 0x76)
                             } else {
                                 rgb(0xFF, 0xFF, 0xFF)
                             };
-                            let border_w = if reg.active { 3 } else { 1 };
-                            let pen_border = CreatePen(PS_SOLID, border_w, color);
+                            let border_width = if region.active { 3 } else { 1 };
+                            let pen_border = CreatePen(PS_SOLID, border_width, color);
                             let old_pen = SelectObject(mem_dc, pen_border);
-                            MoveToEx(mem_dc, reg.x1, reg.y1, std::ptr::null_mut());
-                            LineTo(mem_dc, reg.x2, reg.y1);
-                            LineTo(mem_dc, reg.x2, reg.y2);
-                            LineTo(mem_dc, reg.x1, reg.y2);
-                            LineTo(mem_dc, reg.x1, reg.y1);
+                            MoveToEx(mem_dc, region.x1, region.y1, std::ptr::null_mut());
+                            LineTo(mem_dc, region.x2, region.y1);
+                            LineTo(mem_dc, region.x2, region.y2);
+                            LineTo(mem_dc, region.x1, region.y2);
+                            LineTo(mem_dc, region.x1, region.y1);
                             SelectObject(mem_dc, old_pen);
                             DeleteObject(pen_border);
 
                             let pen_grid = CreatePen(PS_SOLID, 1, color);
-                            let old_pen2 = SelectObject(mem_dc, pen_grid);
-                            for &xx in &reg.v_lines {
-                                MoveToEx(mem_dc, xx, reg.y1, std::ptr::null_mut());
-                                LineTo(mem_dc, xx, reg.y2);
+                            let previous_grid_pen = SelectObject(mem_dc, pen_grid);
+                            for &line_x in &region.v_lines {
+                                MoveToEx(mem_dc, line_x, region.y1, std::ptr::null_mut());
+                                LineTo(mem_dc, line_x, region.y2);
                             }
-                            for &yy in &reg.h_lines {
-                                MoveToEx(mem_dc, reg.x1, yy, std::ptr::null_mut());
-                                LineTo(mem_dc, reg.x2, yy);
+                            for &line_y in &region.h_lines {
+                                MoveToEx(mem_dc, region.x1, line_y, std::ptr::null_mut());
+                                LineTo(mem_dc, region.x2, line_y);
                             }
-                            SelectObject(mem_dc, old_pen2);
+                            SelectObject(mem_dc, previous_grid_pen);
                             DeleteObject(pen_grid);
 
                             SetTextColor(mem_dc, color);
-                            let label_w = to_wide(&reg.label);
-                            let char_len = label_w.len().saturating_sub(1) as i32;
-                            TextOutW(mem_dc, reg.x1 + 6, reg.y1 + 6, label_w.as_ptr(), char_len);
+                            let wide_label = to_wide(&region.label);
+                            let char_len = wide_label.len().saturating_sub(1) as i32;
+                            TextOutW(
+                                mem_dc,
+                                region.x1 + 6,
+                                region.y1 + 6,
+                                wide_label.as_ptr(),
+                                char_len,
+                            );
                         }
 
                         SelectObject(mem_dc, old_font);
@@ -429,11 +444,11 @@ mod win_impl {
                     }
                 }
 
-                BitBlt(hdc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
+                BitBlt(hdc, 0, 0, width, height, mem_dc, 0, 0, SRCCOPY);
                 SelectObject(mem_dc, old_bmp);
                 DeleteObject(mem_bmp);
                 DeleteDC(mem_dc);
-                EndPaint(hwnd, &ps);
+                EndPaint(hwnd, &paint_struct);
                 0
             }
             WM_CLOSE => {
@@ -445,7 +460,7 @@ mod win_impl {
                 PostQuitMessage(0);
                 0
             }
-            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+            _ => DefWindowProcW(hwnd, message, wparam, lparam),
         }
     }
 }
@@ -466,10 +481,10 @@ mod stub_impl {
                 visible: AtomicBool::new(false),
             }
         }
-        pub fn show(&self, _snap: OverlaySnapshot) {
+        pub fn show(&self, _snapshot: OverlaySnapshot) {
             self.visible.store(true, Ordering::Release);
         }
-        pub fn update(&self, _snap: OverlaySnapshot) {}
+        pub fn update(&self, _snapshot: OverlaySnapshot) {}
         pub fn pin_top(&self) {}
         pub fn hide(&self) {
             self.visible.store(false, Ordering::Release);

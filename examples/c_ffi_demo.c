@@ -54,28 +54,36 @@ int main(void) {
     bagbuddy_set_image_size(handle, 1920, 1080);
     bagbuddy_set_cross_region(handle, 1);
 
-    BagbuddyPoint start = bagbuddy_get_current_point(handle);
+    BagbuddyPoint start_point = bagbuddy_get_current_point(handle);
     printf("Start point: valid=%u (%d, %d) [layouts=%zu, regions=%zu]\n",
-           start.valid,
-           start.x,
-           start.y,
+           start_point.valid,
+           start_point.x,
+           start_point.y,
            bagbuddy_layout_count(handle),
            bagbuddy_region_count(handle));
 
     /* Step right within LeftBag (cell 0 -> cell 1) */
-    BagbuddyStepResult s1 = bagbuddy_step(handle, 1, 0);
+    BagbuddyStepResult first_step = bagbuddy_step(handle, 1, 0);
     printf("Step 1 right: status=%d region=%zu cell=%zu screen=(%d, %d)\n",
-           s1.status, s1.region_idx, s1.cell_index, s1.screen_x, s1.screen_y);
+           first_step.status,
+           first_step.region_idx,
+           first_step.cell_index,
+           first_step.screen_x,
+           first_step.screen_y);
 
     /* Step right again to cross the bidirectional link into RightBag */
-    BagbuddyStepResult s2 = bagbuddy_step(handle, 1, 0);
+    BagbuddyStepResult second_step = bagbuddy_step(handle, 1, 0);
     printf("Step 2 right: status=%d region=%zu cell=%zu screen=(%d, %d)\n",
-           s2.status, s2.region_idx, s2.cell_index, s2.screen_x, s2.screen_y);
+           second_step.status,
+           second_step.region_idx,
+           second_step.cell_index,
+           second_step.screen_x,
+           second_step.screen_y);
 
-    char *exported = bagbuddy_export_json(handle);
-    if (exported) {
-        printf("Exported JSON:\n%s\n", exported);
-        bagbuddy_free_string(exported);
+    char *exported_json = bagbuddy_export_json(handle);
+    if (exported_json) {
+        printf("Exported JSON:\n%s\n", exported_json);
+        bagbuddy_free_string(exported_json);
     }
 
     bagbuddy_destroy(handle);

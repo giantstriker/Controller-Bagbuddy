@@ -9,16 +9,24 @@ use std::sync::Arc;
 struct HostCallbacks;
 
 impl BagbuddyCallbacks for HostCallbacks {
-    fn on_layout_switched(&self, layout_idx: usize, layout_name: &str) {
-        println!("[hook] layout switched -> #{layout_idx} ({layout_name})");
+    fn on_layout_switched(&self, layout_index: usize, layout_name: &str) {
+        println!("[hook] layout switched -> #{layout_index} ({layout_name})");
     }
 
-    fn on_region_selected(&self, region_idx: usize, region_name: &str) {
-        println!("[hook] region selected -> #{region_idx} ({region_name})");
+    fn on_region_selected(&self, region_index: usize, region_name: &str) {
+        println!("[hook] region selected -> #{region_index} ({region_name})");
     }
 
-    fn on_cell_moved(&self, region_idx: usize, cell_index: usize, screen_x: i32, screen_y: i32) {
-        println!("[hook] cell moved -> region={region_idx}, cell={cell_index}, screen=({screen_x}, {screen_y})");
+    fn on_cell_moved(
+        &self,
+        region_index: usize,
+        cell_index: usize,
+        screen_x: i32,
+        screen_y: i32,
+    ) {
+        println!(
+            "[hook] cell moved -> region={region_index}, cell={cell_index}, screen=({screen_x}, {screen_y})"
+        );
     }
 }
 
@@ -69,12 +77,12 @@ const FALLBACK_PROFILE_JSON: &str = r#"{
 }"#;
 
 fn load_demo_engine() -> Result<BagbuddyEngine, String> {
-    let default_cfg = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    let default_config_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("configs")
         .join("default.json");
-    if let Ok(json) = std::fs::read_to_string(&default_cfg) {
-        println!("Loaded profile from {}", default_cfg.display());
-        BagbuddyEngine::from_json(&json)
+    if let Ok(profile_json) = std::fs::read_to_string(&default_config_path) {
+        println!("Loaded profile from {}", default_config_path.display());
+        BagbuddyEngine::from_json(&profile_json)
     } else {
         println!("Loaded embedded fallback profile JSON");
         BagbuddyEngine::from_json(FALLBACK_PROFILE_JSON)
@@ -94,42 +102,41 @@ fn main() -> Result<(), String> {
         engine.layouts().len(),
         engine.regions().len()
     );
-    if let Some((x, y)) = engine.current_screen_point() {
-        println!("Initial cell screen point: ({x}, {y})");
+    if let Some((screen_x, screen_y)) = engine.current_screen_point() {
+        println!("Initial cell screen point: ({screen_x}, {screen_y})");
     }
 
     // Step right enough times to walk across the first region and cross into its linked neighbor.
     let cols = engine.current_region().cols.max(1);
-    for step_idx in 1..=cols {
+    for step_number in 1..=cols {
         match engine.step(1, 0) {
             StepOutcome::Moved {
                 region_idx,
                 cell_index,
                 switched_region,
             } => {
-                let pt = engine.current_screen_point().unwrap_or((0, 0));
+                let (screen_x, screen_y) = engine.current_screen_point().unwrap_or((0, 0));
                 println!(
-                    "Step #{step_idx} right -> region={region_idx}, cell={cell_index}, crossed={switched_region}, point=({}, {})",
-                    pt.0, pt.1
+                    "Step #{step_number} right -> region={region_idx}, cell={cell_index}, crossed={switched_region}, point=({screen_x}, {screen_y})"
                 );
             }
-            StepOutcome::BlockedAtEdge => println!("Step #{step_idx} right -> blocked at edge"),
-            StepOutcome::Empty => println!("Step #{step_idx} right -> empty region"),
+            StepOutcome::BlockedAtEdge => println!("Step #{step_number} right -> blocked at edge"),
+            StepOutcome::Empty => println!("Step #{step_number} right -> empty region"),
         }
     }
 
     // Switch to the second layout (if present), query its starting point, then switch back.
     if engine.layouts().len() > 1 && engine.switch_layout(1) {
-        if let Some((x, y)) = engine.current_screen_point() {
+        if let Some((screen_x, screen_y)) = engine.current_screen_point() {
             println!(
-                "Switched layout '{}' initial screen point: ({x}, {y})",
+                "Switched layout '{}' initial screen point: ({screen_x}, {screen_y})",
                 engine.current_layout().name
             );
         }
         let _ = engine.switch_layout(0);
     }
 
-    let exported = engine.export_json()?;
-    println!("Exported profile JSON ({} bytes)", exported.len());
+    let exported_json = engine.export_json()?;
+    println!("Exported profile JSON ({} bytes)", exported_json.len());
     Ok(())
 }

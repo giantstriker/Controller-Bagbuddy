@@ -12,10 +12,14 @@ use crate::keys::pretty_key;
 use egui::{Color32, RichText};
 
 /// Computes chip background/foreground colors (capture state flashes every 280ms).
-pub fn chip_colors(is_cap: bool, is_recent: bool, elapsed_ms: u128) -> (Option<Color32>, Color32) {
-    if is_cap {
-        let flash = (elapsed_ms / 280) % 2 == 0;
-        if flash {
+pub fn chip_colors(
+    is_capturing: bool,
+    is_recently_bound: bool,
+    elapsed_ms: u128,
+) -> (Option<Color32>, Color32) {
+    if is_capturing {
+        let is_highlighted = (elapsed_ms / 280) % 2 == 0;
+        if is_highlighted {
             (Some(Color32::from_rgb(0xFF, 0x98, 0x00)), Color32::WHITE)
         } else {
             (
@@ -23,7 +27,7 @@ pub fn chip_colors(is_cap: bool, is_recent: bool, elapsed_ms: u128) -> (Option<C
                 Color32::from_rgb(0xE6, 0x51, 0x00),
             )
         }
-    } else if is_recent {
+    } else if is_recently_bound {
         (
             Some(Color32::from_rgb(0xC8, 0xE6, 0xC9)),
             Color32::from_rgb(0x1B, 0x5E, 0x20),
@@ -38,35 +42,39 @@ pub fn hotkey_chip_button(
     ui: &mut egui::Ui,
     app: &BagbuddyApp,
     target: &CaptureTarget,
-    raw_key: &str,
+    raw_key_symbol: &str,
     min_size: egui::Vec2,
     font_size: Option<f32>,
 ) -> egui::Response {
-    let lang = app.engine.ui_lang();
-    let is_cap = app.capturing.as_ref() == Some(target);
-    let is_recent = app
+    let language = app.engine.ui_lang();
+    let is_capturing = app.capturing.as_ref() == Some(target);
+    let is_recently_bound = app
         .recently_bound
         .as_ref()
-        .map(|(t, _)| t == target)
+        .map(|(bound_target, _)| bound_target == target)
         .unwrap_or(false);
-    let key_txt = if is_cap {
-        tr(lang, "press_key").to_string()
+    let key_label = if is_capturing {
+        tr(language, "press_key").to_string()
     } else {
-        let p = pretty_key(raw_key);
-        if p.is_empty() {
-            tr(lang, "unset").to_string()
+        let formatted_key = pretty_key(raw_key_symbol);
+        if formatted_key.is_empty() {
+            tr(language, "unset").to_string()
         } else {
-            p
+            formatted_key
         }
     };
-    let (kbg, kfg) = chip_colors(is_cap, is_recent, app.capture_started.elapsed().as_millis());
-    let mut rt = RichText::new(key_txt).color(kfg);
-    if let Some(sz) = font_size {
-        rt = rt.size(sz);
+    let (chip_bg, chip_fg) = chip_colors(
+        is_capturing,
+        is_recently_bound,
+        app.capture_started.elapsed().as_millis(),
+    );
+    let mut rich_text = RichText::new(key_label).color(chip_fg);
+    if let Some(size) = font_size {
+        rich_text = rich_text.size(size);
     }
-    let mut btn = egui::Button::new(rt).min_size(min_size);
-    if let Some(bg) = kbg {
-        btn = btn.fill(bg);
+    let mut button = egui::Button::new(rich_text).min_size(min_size);
+    if let Some(fill_color) = chip_bg {
+        button = button.fill(fill_color);
     }
-    ui.add(btn)
+    ui.add(button)
 }

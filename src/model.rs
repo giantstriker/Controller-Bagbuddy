@@ -19,10 +19,10 @@ pub const RES_PRESETS: &[(&str, u32, u32)] = &[
 ];
 
 /// 根据宽高查找匹配的预设分辨率名称；无匹配时返回 `"自定义"`。
-pub fn preset_name_for(w: u32, h: u32) -> &'static str {
-    for &(name, pw, ph) in RES_PRESETS {
-        if pw == w && ph == h && pw > 0 {
-            return name;
+pub fn preset_name_for(width: u32, height: u32) -> &'static str {
+    for &(preset_name, preset_width, preset_height) in RES_PRESETS {
+        if preset_width == width && preset_height == height && preset_width > 0 {
+            return preset_name;
         }
     }
     "自定义"
@@ -85,10 +85,10 @@ impl FeaturePoint {
 
     /// 判断采样 RGB 是否在各通道容差范围内。
     pub fn matches_rgb(&self, rgb: (u8, u8, u8)) -> bool {
-        let tol = self.tol as i32;
-        (rgb.0 as i32 - self.r as i32).abs() <= tol
-            && (rgb.1 as i32 - self.g as i32).abs() <= tol
-            && (rgb.2 as i32 - self.b as i32).abs() <= tol
+        let tolerance = self.tol as i32;
+        (rgb.0 as i32 - self.r as i32).abs() <= tolerance
+            && (rgb.1 as i32 - self.g as i32).abs() <= tolerance
+            && (rgb.2 as i32 - self.b as i32).abs() <= tolerance
     }
 }
 
@@ -201,46 +201,49 @@ impl Region {
     pub fn cell_metrics(&self) -> (usize, usize, f64, f64) {
         let cols = self.cols.max(1);
         let rows = self.rows.max(1);
-        let box_w = self.rx2 - self.rx1;
-        let box_h = self.ry2 - self.ry1;
-        let cw = parse_pos_float(&self.cell_w).unwrap_or(box_w / cols as f64);
-        let ch = parse_pos_float(&self.cell_h).unwrap_or(box_h / rows as f64);
-        (cols, rows, cw, ch)
+        let region_width = self.rx2 - self.rx1;
+        let region_height = self.ry2 - self.ry1;
+        let cell_width = parse_pos_float(&self.cell_w).unwrap_or(region_width / cols as f64);
+        let cell_height = parse_pos_float(&self.cell_h).unwrap_or(region_height / rows as f64);
+        (cols, rows, cell_width, cell_height)
     }
 
     pub fn cell_count(&self) -> usize {
         self.cols.max(1) * self.rows.max(1)
     }
 
-    /// 以 O(1) 计算行优先索引 `idx` 对应格子的图像坐标（超界时自动取模）。
-    pub fn cell_point(&self, idx: usize) -> [f64; 2] {
-        let (cols, rows, cw, ch) = self.cell_metrics();
-        let wrapped = idx % (cols * rows);
-        let r = wrapped / cols;
-        let c = wrapped % cols;
-        let (x, y) = if self.origin == "topleft" {
-            (self.rx1 + c as f64 * cw, self.ry1 + r as f64 * ch)
+    /// 以 O(1) 计算行优先索引 `cell_index` 对应格子的图像坐标（超界时自动取模）。
+    pub fn cell_point(&self, cell_index: usize) -> [f64; 2] {
+        let (cols, rows, cell_width, cell_height) = self.cell_metrics();
+        let wrapped_index = cell_index % (cols * rows);
+        let row = wrapped_index / cols;
+        let col = wrapped_index % cols;
+        let (point_x, point_y) = if self.origin == "topleft" {
+            (
+                self.rx1 + col as f64 * cell_width,
+                self.ry1 + row as f64 * cell_height,
+            )
         } else {
             (
-                self.rx1 + c as f64 * cw + cw / 2.0,
-                self.ry1 + r as f64 * ch + ch / 2.0,
+                self.rx1 + col as f64 * cell_width + cell_width / 2.0,
+                self.ry1 + row as f64 * cell_height + cell_height / 2.0,
             )
         };
-        [round2(x), round2(y)]
+        [round2(point_x), round2(point_y)]
     }
 
     /// 根据当前外框与行列数自动重算并回填 `cell_w` / `cell_h`。
     pub fn auto_fill_cell_size(&mut self) {
         let cols = self.cols.max(1) as f64;
         let rows = self.rows.max(1) as f64;
-        let box_w = self.rx2 - self.rx1;
-        let box_h = self.ry2 - self.ry1;
-        self.cell_w = fmt_cell_num(box_w / cols);
-        self.cell_h = fmt_cell_num(box_h / rows);
+        let region_width = self.rx2 - self.rx1;
+        let region_height = self.ry2 - self.ry1;
+        self.cell_w = fmt_cell_num(region_width / cols);
+        self.cell_h = fmt_cell_num(region_height / rows);
     }
 
     /// 规范化矩形边界：修正反向拖拽、保证最小 8px 宽高并在已知截图尺寸时裁剪到图像内。
-    pub fn normalize_rect(&mut self, img_size: Option<(u32, u32)>) {
+    pub fn normalize_rect(&mut self, image_size: Option<(u32, u32)>) {
         if self.rx2 < self.rx1 {
             std::mem::swap(&mut self.rx1, &mut self.rx2);
         }
@@ -253,13 +256,13 @@ impl Region {
         if self.ry2 - self.ry1 < 8.0 {
             self.ry2 = self.ry1 + 8.0;
         }
-        if let Some((w, h)) = img_size {
-            let wf = w as f64;
-            let hf = h as f64;
-            self.rx1 = self.rx1.clamp(0.0, (wf - 8.0).max(0.0));
-            self.ry1 = self.ry1.clamp(0.0, (hf - 8.0).max(0.0));
-            self.rx2 = self.rx2.clamp(self.rx1 + 8.0, wf.max(self.rx1 + 8.0));
-            self.ry2 = self.ry2.clamp(self.ry1 + 8.0, hf.max(self.ry1 + 8.0));
+        if let Some((image_width, image_height)) = image_size {
+            let max_width = image_width as f64;
+            let max_height = image_height as f64;
+            self.rx1 = self.rx1.clamp(0.0, (max_width - 8.0).max(0.0));
+            self.ry1 = self.ry1.clamp(0.0, (max_height - 8.0).max(0.0));
+            self.rx2 = self.rx2.clamp(self.rx1 + 8.0, max_width.max(self.rx1 + 8.0));
+            self.ry2 = self.ry2.clamp(self.ry1 + 8.0, max_height.max(self.ry1 + 8.0));
         }
     }
 }
@@ -310,38 +313,56 @@ impl Default for Layout {
 impl Layout {
     /// 解析目标运行分辨率 `(width, height)`，无效输入回退为 `1920×1080`。
     pub fn target_resolution(&self) -> (u32, u32) {
-        let w = self
+        let width = self
             .res_w
             .trim()
             .parse::<f64>()
             .ok()
-            .map(|v| v as i64)
+            .map(|parsed| parsed as i64)
             .unwrap_or(1920)
             .max(1) as u32;
-        let h = self
+        let height = self
             .res_h
             .trim()
             .parse::<f64>()
             .ok()
-            .map(|v| v as i64)
+            .map(|parsed| parsed as i64)
             .unwrap_or(1080)
             .max(1) as u32;
-        (w, h)
+        (width, height)
     }
 
     /// 将参考截图坐标按目标分辨率比例缩放到屏幕浮点坐标（无截图时按 1:1 映射）。
-    pub fn scale_to_screen(&self, x: f64, y: f64, img_size: Option<(u32, u32)>) -> (f64, f64) {
-        let (tw, th) = self.target_resolution();
-        let (sw, sh) = img_size.unwrap_or((tw, th));
-        let sx = if sw > 0 { x * (tw as f64 / sw as f64) } else { x };
-        let sy = if sh > 0 { y * (th as f64 / sh as f64) } else { y };
-        (sx, sy)
+    pub fn scale_to_screen(
+        &self,
+        image_x: f64,
+        image_y: f64,
+        image_size: Option<(u32, u32)>,
+    ) -> (f64, f64) {
+        let (target_width, target_height) = self.target_resolution();
+        let (source_width, source_height) = image_size.unwrap_or((target_width, target_height));
+        let screen_x = if source_width > 0 {
+            image_x * (target_width as f64 / source_width as f64)
+        } else {
+            image_x
+        };
+        let screen_y = if source_height > 0 {
+            image_y * (target_height as f64 / source_height as f64)
+        } else {
+            image_y
+        };
+        (screen_x, screen_y)
     }
 
     /// 将参考截图坐标映射并四舍五入为屏幕整数像素坐标。
-    pub fn image_to_screen(&self, x: f64, y: f64, img_size: Option<(u32, u32)>) -> (i32, i32) {
-        let (sx, sy) = self.scale_to_screen(x, y, img_size);
-        (sx.round() as i32, sy.round() as i32)
+    pub fn image_to_screen(
+        &self,
+        image_x: f64,
+        image_y: f64,
+        image_size: Option<(u32, u32)>,
+    ) -> (i32, i32) {
+        let (screen_x, screen_y) = self.scale_to_screen(image_x, image_y, image_size);
+        (screen_x.round() as i32, screen_y.round() as i32)
     }
 
     /// 规范化界面：标准化切换键、确保至少存在一个大区、修复越界链接并圆整特征点坐标。
@@ -354,7 +375,7 @@ impl Layout {
         self.feature_points = self
             .feature_points
             .into_iter()
-            .map(|fp| fp.normalized())
+            .map(|feature_point| feature_point.normalized())
             .collect();
         self
     }
@@ -391,14 +412,18 @@ impl ProfileConfig {
         if self.layouts.is_empty() {
             self.layouts.push(Layout::default());
         }
-        self.layouts = self.layouts.into_iter().map(|l| l.normalized()).collect();
+        self.layouts = self
+            .layouts
+            .into_iter()
+            .map(|layout| layout.normalized())
+            .collect();
         self.hotkeys = normalize_loaded_hotkeys(Some(&self.hotkeys));
         // Auto-enable cross_region if any layout already defines region links so links work out of the box.
         if !self.cross_region {
             let any_link = self
                 .layouts
                 .iter()
-                .any(|l| l.regions.iter().any(|r| r.has_any_link()));
+                .any(|layout| layout.regions.iter().any(|region| region.has_any_link()));
             if any_link {
                 self.cross_region = true;
             }
@@ -422,18 +447,18 @@ pub struct GridResult {
     pub points: Vec<[f64; 2]>,
 }
 
-pub fn round2(v: f64) -> f64 {
-    (v * 100.0).round() / 100.0
+pub fn round2(value: f64) -> f64 {
+    (value * 100.0).round() / 100.0
 }
 
-pub fn round3(v: f64) -> f64 {
-    (v * 1000.0).round() / 1000.0
+pub fn round3(value: f64) -> f64 {
+    (value * 1000.0).round() / 1000.0
 }
 
 /// 将格子宽高格式化为最多 3 位小数且去除尾随零的紧凑字符串。
-pub fn fmt_cell_num(v: f64) -> String {
-    let s = format!("{:.3}", v);
-    let trimmed = s.trim_end_matches('0').trim_end_matches('.');
+pub fn fmt_cell_num(value: f64) -> String {
+    let formatted = format!("{:.3}", value);
+    let trimmed = formatted.trim_end_matches('0').trim_end_matches('.');
     if trimmed.is_empty() || trimmed == "-0" {
         "0".to_string()
     } else {
@@ -442,182 +467,199 @@ pub fn fmt_cell_num(v: f64) -> String {
 }
 
 /// 解析有限的正浮点数（`> 0.0`），空白或非法值返回 `None`。
-pub fn parse_pos_float(s: &str) -> Option<f64> {
-    let t = s.trim();
-    if t.is_empty() {
+pub fn parse_pos_float(text: &str) -> Option<f64> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
         return None;
     }
-    t.parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0)
+    trimmed
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite() && *value > 0.0)
 }
 
 /// 根据大区定义计算完整的网格格子坐标列表与几何参数。
-pub fn compute_region(reg: &Region) -> GridResult {
-    let (cols, rows, cw, ch) = reg.cell_metrics();
+pub fn compute_region(region: &Region) -> GridResult {
+    let (cols, rows, cell_width, cell_height) = region.cell_metrics();
 
     let mut points = Vec::with_capacity(cols * rows);
-    for r in 0..rows {
-        for c in 0..cols {
-            let (x, y) = if reg.origin == "topleft" {
-                (reg.rx1 + c as f64 * cw, reg.ry1 + r as f64 * ch)
+    for row in 0..rows {
+        for col in 0..cols {
+            let (point_x, point_y) = if region.origin == "topleft" {
+                (
+                    region.rx1 + col as f64 * cell_width,
+                    region.ry1 + row as f64 * cell_height,
+                )
             } else {
                 (
-                    reg.rx1 + c as f64 * cw + cw / 2.0,
-                    reg.ry1 + r as f64 * ch + ch / 2.0,
+                    region.rx1 + col as f64 * cell_width + cell_width / 2.0,
+                    region.ry1 + row as f64 * cell_height + cell_height / 2.0,
                 )
             };
-            points.push([round2(x), round2(y)]);
+            points.push([round2(point_x), round2(point_y)]);
         }
     }
     GridResult {
-        name: reg.name.clone(),
+        name: region.name.clone(),
         region: [
-            round2(reg.rx1),
-            round2(reg.ry1),
-            round2(reg.rx2),
-            round2(reg.ry2),
+            round2(region.rx1),
+            round2(region.ry1),
+            round2(region.rx2),
+            round2(region.ry2),
         ],
         cols,
         rows,
-        cell_w: round3(cw),
-        cell_h: round3(ch),
-        step_x: round3(cw),
-        step_y: round3(ch),
-        origin: reg.origin.clone(),
+        cell_w: round3(cell_width),
+        cell_h: round3(cell_height),
+        step_x: round3(cell_width),
+        step_y: round3(cell_height),
+        origin: region.origin.clone(),
         points,
     }
 }
 
 /// 删除大区或加载校验时批量修正所有大区的邻居索引（删除项清空，后续索引前移，越界项清空）。
-pub fn fix_region_links(regions: &mut [Region], deleted_idx: Option<usize>) {
-    let n = regions.len();
-    for r in regions.iter_mut() {
-        for slot in [
-            &mut r.link_left,
-            &mut r.link_right,
-            &mut r.link_up,
-            &mut r.link_down,
+pub fn fix_region_links(regions: &mut [Region], deleted_region_index: Option<usize>) {
+    let region_count = regions.len();
+    for region in regions.iter_mut() {
+        for link_slot in [
+            &mut region.link_left,
+            &mut region.link_right,
+            &mut region.link_up,
+            &mut region.link_down,
         ] {
-            if let Some(mut v) = *slot {
-                if let Some(del) = deleted_idx {
-                    if v == del {
-                        *slot = None;
+            if let Some(mut target_index) = *link_slot {
+                if let Some(deleted_index) = deleted_region_index {
+                    if target_index == deleted_index {
+                        *link_slot = None;
                         continue;
                     }
-                    if v > del {
-                        v -= 1;
-                        *slot = Some(v);
+                    if target_index > deleted_index {
+                        target_index -= 1;
+                        *link_slot = Some(target_index);
                     }
                 }
-                if v >= n {
-                    *slot = None;
+                if target_index >= region_count {
+                    *link_slot = None;
                 }
             }
         }
     }
 }
 
-/// 根据两个大区几何中心的相对向量，判定大区 `b` 位于大区 `a` 的主方向。
-pub fn direction_by_centers(a: &Region, b: &Region) -> Direction {
-    let (ax, ay) = a.center();
-    let (bx, by) = b.center();
-    let dx = bx - ax;
-    let dy = by - ay;
-    if dx.abs() >= dy.abs() {
-        if dx >= 0.0 {
+/// 根据两个大区几何中心的相对向量，判定 `target_region` 位于 `source_region` 的主方向。
+pub fn direction_by_centers(source_region: &Region, target_region: &Region) -> Direction {
+    let (source_x, source_y) = source_region.center();
+    let (target_x, target_y) = target_region.center();
+    let delta_x = target_x - source_x;
+    let delta_y = target_y - source_y;
+    if delta_x.abs() >= delta_y.abs() {
+        if delta_x >= 0.0 {
             Direction::Right
         } else {
             Direction::Left
         }
-    } else if dy >= 0.0 {
+    } else if delta_y >= 0.0 {
         Direction::Down
     } else {
         Direction::Up
     }
 }
 
-/// 按几何方位在 `src_idx` 与 `dst_idx` 间建立双向链接，返回方向及被覆盖的旧目标索引。
+/// 按几何方位在 `source_region_index` 与 `target_region_index` 间建立双向链接，返回方向及被覆盖的旧目标索引。
 pub fn link_regions_auto(
     regions: &mut [Region],
-    src_idx: usize,
-    dst_idx: usize,
+    source_region_index: usize,
+    target_region_index: usize,
 ) -> Option<(Direction, Option<usize>)> {
-    if src_idx == dst_idx || src_idx >= regions.len() || dst_idx >= regions.len() {
+    if source_region_index == target_region_index
+        || source_region_index >= regions.len()
+        || target_region_index >= regions.len()
+    {
         return None;
     }
-    let dir = direction_by_centers(&regions[src_idx], &regions[dst_idx]);
-    let old = match dir {
+    let direction = direction_by_centers(
+        &regions[source_region_index],
+        &regions[target_region_index],
+    );
+    let previous_target = match direction {
         Direction::Right => {
-            let o = regions[src_idx].link_right;
-            regions[src_idx].link_right = Some(dst_idx);
-            regions[dst_idx].link_left = Some(src_idx);
-            o
+            let previous = regions[source_region_index].link_right;
+            regions[source_region_index].link_right = Some(target_region_index);
+            regions[target_region_index].link_left = Some(source_region_index);
+            previous
         }
         Direction::Left => {
-            let o = regions[src_idx].link_left;
-            regions[src_idx].link_left = Some(dst_idx);
-            regions[dst_idx].link_right = Some(src_idx);
-            o
+            let previous = regions[source_region_index].link_left;
+            regions[source_region_index].link_left = Some(target_region_index);
+            regions[target_region_index].link_right = Some(source_region_index);
+            previous
         }
         Direction::Down => {
-            let o = regions[src_idx].link_down;
-            regions[src_idx].link_down = Some(dst_idx);
-            regions[dst_idx].link_up = Some(src_idx);
-            o
+            let previous = regions[source_region_index].link_down;
+            regions[source_region_index].link_down = Some(target_region_index);
+            regions[target_region_index].link_up = Some(source_region_index);
+            previous
         }
         Direction::Up => {
-            let o = regions[src_idx].link_up;
-            regions[src_idx].link_up = Some(dst_idx);
-            regions[dst_idx].link_down = Some(src_idx);
-            o
+            let previous = regions[source_region_index].link_up;
+            regions[source_region_index].link_up = Some(target_region_index);
+            regions[target_region_index].link_down = Some(source_region_index);
+            previous
         }
     };
-    Some((dir, old))
+    Some((direction, previous_target))
 }
 
 /// 清除指定大区的所有出向链接及所有其他大区指向它的入向链接。
-pub fn clear_region_links(regions: &mut [Region], idx: usize) {
-    if idx >= regions.len() {
+pub fn clear_region_links(regions: &mut [Region], region_index: usize) {
+    if region_index >= regions.len() {
         return;
     }
-    regions[idx].link_left = None;
-    regions[idx].link_right = None;
-    regions[idx].link_up = None;
-    regions[idx].link_down = None;
-    for (i, other) in regions.iter_mut().enumerate() {
-        if i == idx {
+    regions[region_index].link_left = None;
+    regions[region_index].link_right = None;
+    regions[region_index].link_up = None;
+    regions[region_index].link_down = None;
+    for (other_index, other_region) in regions.iter_mut().enumerate() {
+        if other_index == region_index {
             continue;
         }
-        if other.link_left == Some(idx) {
-            other.link_left = None;
+        if other_region.link_left == Some(region_index) {
+            other_region.link_left = None;
         }
-        if other.link_right == Some(idx) {
-            other.link_right = None;
+        if other_region.link_right == Some(region_index) {
+            other_region.link_right = None;
         }
-        if other.link_up == Some(idx) {
-            other.link_up = None;
+        if other_region.link_up == Some(region_index) {
+            other_region.link_up = None;
         }
-        if other.link_down == Some(idx) {
-            other.link_down = None;
+        if other_region.link_down == Some(region_index) {
+            other_region.link_down = None;
         }
     }
 }
 
 /// 收集指定大区所有合法且去重后的已链接邻居大区索引。
-pub fn linked_neighbor_indices(regions: &[Region], cur: usize) -> Vec<usize> {
-    let Some(reg) = regions.get(cur) else {
+pub fn linked_neighbor_indices(regions: &[Region], current_region_index: usize) -> Vec<usize> {
+    let Some(current_region) = regions.get(current_region_index) else {
         return Vec::new();
     };
-    let mut out = Vec::new();
-    let mut seen = HashSet::new();
-    for j in [reg.link_left, reg.link_right, reg.link_up, reg.link_down]
-        .into_iter()
-        .flatten()
+    let mut neighbor_indices = Vec::new();
+    let mut visited = HashSet::new();
+    for neighbor_index in [
+        current_region.link_left,
+        current_region.link_right,
+        current_region.link_up,
+        current_region.link_down,
+    ]
+    .into_iter()
+    .flatten()
     {
-        if j < regions.len() && seen.insert(j) {
-            out.push(j);
+        if neighbor_index < regions.len() && visited.insert(neighbor_index) {
+            neighbor_indices.push(neighbor_index);
         }
     }
-    out
+    neighbor_indices
 }
 
 /// 单步网格导航操作的结果。
@@ -632,35 +674,35 @@ pub enum StepOutcome {
     Empty,
 }
 
-/// 纯函数网格步进导航引擎：计算在 `(dcol, drow)` 增量移动后的目标大区与格子索引。
+/// 纯函数网格步进导航引擎：计算在 `(delta_col, delta_row)` 增量移动后的目标大区与格子索引。
 pub fn step_navigation(
     regions: &[Region],
-    cur: usize,
+    current_region_index: usize,
     cell_index: usize,
     cross_region: bool,
-    dcol: isize,
-    drow: isize,
+    delta_col: isize,
+    delta_row: isize,
 ) -> StepOutcome {
-    let Some(reg) = regions.get(cur) else {
+    let Some(current_region) = regions.get(current_region_index) else {
         return StepOutcome::Empty;
     };
-    let cols = reg.cols.max(1);
-    let rows = reg.rows.max(1);
-    let idx = cell_index % (cols * rows);
-    let row = idx / cols;
-    let col = idx % cols;
+    let cols = current_region.cols.max(1);
+    let rows = current_region.rows.max(1);
+    let wrapped_cell_index = cell_index % (cols * rows);
+    let row = wrapped_cell_index / cols;
+    let col = wrapped_cell_index % cols;
 
-    let ncol = col as isize + dcol;
-    let nrow = row as isize + drow;
+    let next_col = col as isize + delta_col;
+    let next_row = row as isize + delta_row;
 
-    let edge_dir = if dcol != 0 && (ncol < 0 || ncol >= cols as isize) {
-        Some(if ncol >= cols as isize {
+    let edge_direction = if delta_col != 0 && (next_col < 0 || next_col >= cols as isize) {
+        Some(if next_col >= cols as isize {
             Direction::Right
         } else {
             Direction::Left
         })
-    } else if drow != 0 && (nrow < 0 || nrow >= rows as isize) {
-        Some(if nrow >= rows as isize {
+    } else if delta_row != 0 && (next_row < 0 || next_row >= rows as isize) {
+        Some(if next_row >= rows as isize {
             Direction::Down
         } else {
             Direction::Up
@@ -669,52 +711,55 @@ pub fn step_navigation(
         None
     };
 
-    if let Some(dir) = edge_dir {
+    if let Some(direction) = edge_direction {
         if cross_region {
-            let mut cands: Vec<(f64, usize)> = Vec::new();
-            let (ax, ay) = reg.center();
-            for j in linked_neighbor_indices(regions, cur) {
-                if direction_by_centers(reg, &regions[j]) == dir {
-                    let (bx, by) = regions[j].center();
-                    let dist = (bx - ax).powi(2) + (by - ay).powi(2);
-                    cands.push((dist, j));
+            let mut candidates: Vec<(f64, usize)> = Vec::new();
+            let (origin_x, origin_y) = current_region.center();
+            for neighbor_index in linked_neighbor_indices(regions, current_region_index) {
+                if direction_by_centers(current_region, &regions[neighbor_index]) == direction {
+                    let (neighbor_x, neighbor_y) = regions[neighbor_index].center();
+                    let squared_distance =
+                        (neighbor_x - origin_x).powi(2) + (neighbor_y - origin_y).powi(2);
+                    candidates.push((squared_distance, neighbor_index));
                 }
             }
-            if !cands.is_empty() {
+            if !candidates.is_empty() {
                 // Pick nearest candidate in the exit direction; break ties by lowest region index.
-                cands.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-                let target_idx = cands[0].1;
-                let tcols = regions[target_idx].cols.max(1);
-                let trows = regions[target_idx].rows.max(1);
-                let new_cell = match dir.opposite_place() {
+                candidates.sort_by(|left, right| {
+                    left.0.total_cmp(&right.0).then_with(|| left.1.cmp(&right.1))
+                });
+                let target_region_index = candidates[0].1;
+                let target_cols = regions[target_region_index].cols.max(1);
+                let target_rows = regions[target_region_index].rows.max(1);
+                let target_cell_index = match direction.opposite_place() {
                     "left" => {
-                        let r = row.min(trows - 1);
-                        r * tcols
+                        let clamped_row = row.min(target_rows - 1);
+                        clamped_row * target_cols
                     }
                     "right" => {
-                        let r = row.min(trows - 1);
-                        r * tcols + (tcols - 1)
+                        let clamped_row = row.min(target_rows - 1);
+                        clamped_row * target_cols + (target_cols - 1)
                     }
-                    "top" => col.min(tcols - 1),
+                    "top" => col.min(target_cols - 1),
                     "bottom" => {
-                        let c = col.min(tcols - 1);
-                        (trows - 1) * tcols + c
+                        let clamped_col = col.min(target_cols - 1);
+                        (target_rows - 1) * target_cols + clamped_col
                     }
                     _ => 0,
                 };
                 return StepOutcome::Moved {
-                    region_idx: target_idx,
-                    cell_index: new_cell,
+                    region_idx: target_region_index,
+                    cell_index: target_cell_index,
                     switched_region: true,
                 };
             }
             return StepOutcome::BlockedAtEdge;
         } else {
             // Euclidean modulo keeps negative offsets wrapping cleanly to the opposite edge.
-            let wrapped_col = ncol.rem_euclid(cols as isize) as usize;
-            let wrapped_row = nrow.rem_euclid(rows as isize) as usize;
+            let wrapped_col = next_col.rem_euclid(cols as isize) as usize;
+            let wrapped_row = next_row.rem_euclid(rows as isize) as usize;
             return StepOutcome::Moved {
-                region_idx: cur,
+                region_idx: current_region_index,
                 cell_index: wrapped_row * cols + wrapped_col,
                 switched_region: false,
             };
@@ -722,8 +767,8 @@ pub fn step_navigation(
     }
 
     StepOutcome::Moved {
-        region_idx: cur,
-        cell_index: (nrow as usize) * cols + (ncol as usize),
+        region_idx: current_region_index,
+        cell_index: (next_row as usize) * cols + (next_col as usize),
         switched_region: false,
     }
 }

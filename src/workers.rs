@@ -48,52 +48,56 @@ enum WatchTarget {
 #[derive(Debug, Clone, Copy)]
 struct WatchEntry {
     key: WatchKey,
-    vk: u16,
+    virtual_key: u16,
     target: WatchTarget,
 }
 
 /// Precompiled worker snapshot shared behind an `Arc` so hot loops only bump a refcount.
 struct CompiledWorkerState {
     shared: WorkerSharedState,
-    watch: Vec<WatchEntry>,
+    watch_entries: Vec<WatchEntry>,
     has_features: bool,
 }
 
 impl CompiledWorkerState {
     fn from_shared(shared: WorkerSharedState) -> Self {
-        let mut watch = Vec::with_capacity(POLL_HOTKEY_ACTIONS.len() + shared.layouts.len());
-        let mut seen_vk = HashSet::new();
+        let mut watch_entries =
+            Vec::with_capacity(POLL_HOTKEY_ACTIONS.len() + shared.layouts.len());
+        let mut seen_virtual_keys = HashSet::new();
 
-        for (act_idx, &act) in POLL_HOTKEY_ACTIONS.iter().enumerate() {
-            let vk = vk_of(effective_key(&shared.hotkeys, act));
-            if vk != 0 && seen_vk.insert(vk) {
-                watch.push(WatchEntry {
-                    key: WatchKey::Action(act_idx, vk),
-                    vk,
+        for (action_index, &action_name) in POLL_HOTKEY_ACTIONS.iter().enumerate() {
+            let virtual_key = vk_of(effective_key(&shared.hotkeys, action_name));
+            if virtual_key != 0 && seen_virtual_keys.insert(virtual_key) {
+                watch_entries.push(WatchEntry {
+                    key: WatchKey::Action(action_index, virtual_key),
+                    virtual_key,
                     target: WatchTarget::Action {
-                        name: act,
-                        cell_like: is_cell_like_action(act),
-                        is_toggle_mouse: act == "toggle_mouse",
+                        name: action_name,
+                        cell_like: is_cell_like_action(action_name),
+                        is_toggle_mouse: action_name == "toggle_mouse",
                     },
                 });
             }
         }
 
-        for (lay_idx, lay) in shared.layouts.iter().enumerate() {
-            let vk = vk_of(&lay.switch_key);
-            if vk != 0 && seen_vk.insert(vk) {
-                watch.push(WatchEntry {
-                    key: WatchKey::Layout(lay_idx, vk),
-                    vk,
-                    target: WatchTarget::Layout(lay_idx),
+        for (layout_index, layout) in shared.layouts.iter().enumerate() {
+            let virtual_key = vk_of(&layout.switch_key);
+            if virtual_key != 0 && seen_virtual_keys.insert(virtual_key) {
+                watch_entries.push(WatchEntry {
+                    key: WatchKey::Layout(layout_index, virtual_key),
+                    virtual_key,
+                    target: WatchTarget::Layout(layout_index),
                 });
             }
         }
 
-        let has_features = shared.layouts.iter().any(|l| !l.feature_points.is_empty());
+        let has_features = shared
+            .layouts
+            .iter()
+            .any(|layout| !layout.feature_points.is_empty());
         Self {
             shared,
-            watch,
+            watch_entries,
             has_features,
         }
     }
@@ -101,7 +105,7 @@ impl CompiledWorkerState {
 
 /// 后台工作线程组管理器，负责启动、同步状态以及优雅停止所有工作线程。
 pub struct BackgroundWorkers {
-    stop: Arc<AtomicBool>,
+    stop_flag: Arc<AtomicBool>,
     state: Arc<Mutex<Arc<CompiledWorkerState>>>,
     handles: Vec<JoinHandle<()>>,
 }
@@ -109,48 +113,48 @@ pub struct BackgroundWorkers {
 impl BackgroundWorkers {
     /// 启动后台工作线程组（Windows 下启动热键轮询与特征点检测两个线程），通过 `on_wake` 回调通知宿主唤醒。
     pub fn start(
-        initial: WorkerSharedState,
-        tx: Sender<WorkerEvent>,
+        initial_state: WorkerSharedState,
+        event_sender: Sender<WorkerEvent>,
         on_wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
-        let stop = Arc::new(AtomicBool::new(false));
+        let stop_flag = Arc::new(AtomicBool::new(false));
         let state = Arc::new(Mutex::new(Arc::new(CompiledWorkerState::from_shared(
-            initial,
+            initial_state,
         ))));
         let mut handles = Vec::new();
 
         if platform::IS_WINDOWS {
             {
-                let stop_c = Arc::clone(&stop);
-                let state_c = Arc::clone(&state);
-                let tx_c = tx.clone();
-                let on_wake_c = Arc::clone(&on_wake);
+                let stop_flag_clone = Arc::clone(&stop_flag);
+                let state_clone = Arc::clone(&state);
+                let sender_clone = event_sender.clone();
+                let on_wake_clone = Arc::clone(&on_wake);
                 handles.push(thread::spawn(move || {
-                    poll_keys_loop(stop_c, state_c, tx_c, on_wake_c);
+                    poll_keys_loop(stop_flag_clone, state_clone, sender_clone, on_wake_clone);
                 }));
             }
 
             {
-                let stop_c = Arc::clone(&stop);
-                let state_c = Arc::clone(&state);
-                let tx_c = tx;
-                let on_wake_c = on_wake;
+                let stop_flag_clone = Arc::clone(&stop_flag);
+                let state_clone = Arc::clone(&state);
+                let sender_clone = event_sender;
+                let on_wake_clone = on_wake;
                 handles.push(thread::spawn(move || {
-                    feature_detect_loop(stop_c, state_c, tx_c, on_wake_c);
+                    feature_detect_loop(stop_flag_clone, state_clone, sender_clone, on_wake_clone);
                 }));
             }
         }
 
         Self {
-            stop,
+            stop_flag,
             state,
             handles,
         }
     }
 
     /// 使用最新的状态快照覆盖后台线程读取的共享状态。
-    pub fn sync_state(&self, next: WorkerSharedState) {
-        let compiled = Arc::new(CompiledWorkerState::from_shared(next));
+    pub fn sync_state(&self, next_state: WorkerSharedState) {
+        let compiled = Arc::new(CompiledWorkerState::from_shared(next_state));
         if let Ok(mut guard) = self.state.lock() {
             *guard = compiled;
         }
@@ -158,9 +162,9 @@ impl BackgroundWorkers {
 
     /// 通知所有后台线程退出并阻塞等待它们安全结束。
     pub fn stop(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        for h in self.handles.drain(..) {
-            let _ = h.join();
+        self.stop_flag.store(true, Ordering::Release);
+        for handle in self.handles.drain(..) {
+            let _ = handle.join();
         }
     }
 }
@@ -173,21 +177,21 @@ impl Drop for BackgroundWorkers {
 
 /// 全局热键轮询循环：支持首次按下触发、长按自动连发以及防重入去重。
 fn poll_keys_loop(
-    stop: Arc<AtomicBool>,
-    state: Arc<Mutex<Arc<CompiledWorkerState>>>,
-    tx: Sender<WorkerEvent>,
+    stop_flag: Arc<AtomicBool>,
+    shared_state: Arc<Mutex<Arc<CompiledWorkerState>>>,
+    event_sender: Sender<WorkerEvent>,
     on_wake: Arc<dyn Fn() + Send + Sync>,
 ) {
     let mut key_was_down: HashSet<WatchKey> = HashSet::new();
     let mut next_fire: HashMap<WatchKey, Instant> = HashMap::new();
 
-    while !stop.load(Ordering::Acquire) {
-        let snap = match state.lock() {
-            Ok(g) => Arc::clone(&g),
+    while !stop_flag.load(Ordering::Acquire) {
+        let snapshot = match shared_state.lock() {
+            Ok(guard) => Arc::clone(&guard),
             Err(_) => break,
         };
 
-        if snap.shared.capturing {
+        if snapshot.shared.capturing {
             key_was_down.clear();
             next_fire.clear();
             thread::sleep(Duration::from_millis(12));
@@ -195,10 +199,10 @@ fn poll_keys_loop(
         }
 
         let now = Instant::now();
-        for entry in &snap.watch {
-            let down = platform::is_vk_down(entry.vk);
-            let was = key_was_down.contains(&entry.key);
-            let mut fire = false;
+        for entry in &snapshot.watch_entries {
+            let is_down = platform::is_vk_down(entry.virtual_key);
+            let was_down = key_was_down.contains(&entry.key);
+            let mut should_fire = false;
 
             let is_cell_like = matches!(
                 entry.target,
@@ -208,47 +212,47 @@ fn poll_keys_loop(
                 }
             );
 
-            if down && !was {
+            if is_down && !was_down {
                 key_was_down.insert(entry.key);
-                let delay = if is_cell_like {
+                let initial_delay = if is_cell_like {
                     Duration::from_millis(90)
                 } else {
                     Duration::from_millis(220)
                 };
-                next_fire.insert(entry.key, now + delay);
-                fire = true;
-            } else if down && was {
-                if let Some(&nf) = next_fire.get(&entry.key) {
-                    if now >= nf {
-                        let rate = if is_cell_like {
+                next_fire.insert(entry.key, now + initial_delay);
+                should_fire = true;
+            } else if is_down && was_down {
+                if let Some(&next_fire_time) = next_fire.get(&entry.key) {
+                    if now >= next_fire_time {
+                        let repeat_interval = if is_cell_like {
                             Duration::from_millis(45)
                         } else {
                             Duration::from_millis(120)
                         };
-                        next_fire.insert(entry.key, now + rate);
-                        fire = true;
+                        next_fire.insert(entry.key, now + repeat_interval);
+                        should_fire = true;
                     }
                 }
-            } else if !down && was {
+            } else if !is_down && was_down {
                 key_was_down.remove(&entry.key);
                 next_fire.remove(&entry.key);
             }
 
-            if fire {
-                let ev = match entry.target {
+            if should_fire {
+                let event = match entry.target {
                     WatchTarget::Action {
                         is_toggle_mouse: true,
                         ..
-                    } if was => continue,
+                    } if was_down => continue,
                     WatchTarget::Action { name, .. } => WorkerEvent::Action(name.to_string()),
-                    WatchTarget::Layout(lay_idx) => WorkerEvent::SwitchLayout(lay_idx),
+                    WatchTarget::Layout(layout_index) => WorkerEvent::SwitchLayout(layout_index),
                 };
-                let _ = tx.send(ev);
+                let _ = event_sender.send(event);
                 on_wake();
             }
         }
 
-        thread::sleep(if snap.shared.mouse_on {
+        thread::sleep(if snapshot.shared.mouse_on {
             Duration::from_millis(3)
         } else {
             Duration::from_millis(12)
@@ -257,36 +261,37 @@ fn poll_keys_loop(
 }
 
 /// 检查指定背包界面的全部特征点是否都在当前屏幕对应像素的容差范围内。
-fn layout_features_match(lay: &Layout, img_size: Option<(u32, u32)>) -> bool {
-    if lay.feature_points.is_empty() {
+fn layout_features_match(layout: &Layout, image_size: Option<(u32, u32)>) -> bool {
+    if layout.feature_points.is_empty() {
         return false;
     }
-    for p in &lay.feature_points {
-        let (sx, sy) = lay.image_to_screen(p.x, p.y, img_size);
-        let Some(rgb) = platform::sample_screen_rgb(sx, sy) else {
+    for feature_point in &layout.feature_points {
+        let (screen_x, screen_y) =
+            layout.image_to_screen(feature_point.x, feature_point.y, image_size);
+        let Some(rgb) = platform::sample_screen_rgb(screen_x, screen_y) else {
             return false;
         };
-        if !p.matches_rgb(rgb) {
+        if !feature_point.matches_rgb(rgb) {
             return false;
         }
     }
     true
 }
 
-/// Matches screen pixels against layout feature points; keeps `cur_layout` when multiple match.
+/// Matches screen pixels against layout feature points; keeps `current_layout_index` when multiple match.
 pub(crate) fn match_layout_features(
     layouts: &[Layout],
-    cur_layout: usize,
-    img_size: Option<(u32, u32)>,
+    current_layout_index: usize,
+    image_size: Option<(u32, u32)>,
 ) -> Option<usize> {
     let mut first_match = None;
-    for (i, lay) in layouts.iter().enumerate() {
-        if !lay.feature_points.is_empty() && layout_features_match(lay, img_size) {
-            if i == cur_layout {
-                return Some(cur_layout);
+    for (layout_index, layout) in layouts.iter().enumerate() {
+        if !layout.feature_points.is_empty() && layout_features_match(layout, image_size) {
+            if layout_index == current_layout_index {
+                return Some(current_layout_index);
             }
             if first_match.is_none() {
-                first_match = Some(i);
+                first_match = Some(layout_index);
             }
         }
     }
@@ -295,30 +300,31 @@ pub(crate) fn match_layout_features(
 
 /// 屏幕特征点自动检测循环：定期采样匹配并在命中不同界面时发出自动切换事件。
 fn feature_detect_loop(
-    stop: Arc<AtomicBool>,
-    state: Arc<Mutex<Arc<CompiledWorkerState>>>,
-    tx: Sender<WorkerEvent>,
+    stop_flag: Arc<AtomicBool>,
+    shared_state: Arc<Mutex<Arc<CompiledWorkerState>>>,
+    event_sender: Sender<WorkerEvent>,
     on_wake: Arc<dyn Fn() + Send + Sync>,
 ) {
     let mut cooldown_until = Instant::now();
 
-    while !stop.load(Ordering::Acquire) {
-        let snap = match state.lock() {
-            Ok(g) => Arc::clone(&g),
+    while !stop_flag.load(Ordering::Acquire) {
+        let snapshot = match shared_state.lock() {
+            Ok(guard) => Arc::clone(&guard),
             Err(_) => break,
         };
-        if snap.has_features {
+        if snapshot.has_features {
             let now = Instant::now();
             if now >= cooldown_until {
-                if let Some(chosen) = match_layout_features(
-                    &snap.shared.layouts,
-                    snap.shared.layout_i,
-                    snap.shared.img_size,
+                if let Some(matched_layout_index) = match_layout_features(
+                    &snapshot.shared.layouts,
+                    snapshot.shared.layout_i,
+                    snapshot.shared.img_size,
                 ) {
-                    if chosen != snap.shared.layout_i {
+                    if matched_layout_index != snapshot.shared.layout_i {
                         // 1s cooldown prevents rapid layout flapping during screen transitions.
                         cooldown_until = now + Duration::from_secs(1);
-                        let _ = tx.send(WorkerEvent::FeatureSwitchLayout(chosen));
+                        let _ = event_sender
+                            .send(WorkerEvent::FeatureSwitchLayout(matched_layout_index));
                         on_wake();
                     }
                 }

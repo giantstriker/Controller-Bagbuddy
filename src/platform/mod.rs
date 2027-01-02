@@ -16,26 +16,28 @@ pub use stub::*;
 /// Reads an RGBA bitmap from the system clipboard via `arboard` and converts it to RGB.
 #[cfg(feature = "gui")]
 pub(crate) fn grab_arboard_image() -> Option<RgbImage> {
-    let mut cb = arboard::Clipboard::new().ok()?;
-    let img = cb.get_image().ok()?;
-    let w = img.width as u32;
-    let h = img.height as u32;
-    if w == 0 || h == 0 {
+    let mut clipboard = arboard::Clipboard::new().ok()?;
+    let clipboard_image = clipboard.get_image().ok()?;
+    let width = clipboard_image.width as u32;
+    let height = clipboard_image.height as u32;
+    if width == 0 || height == 0 {
         return None;
     }
-    let rgba = img.bytes.into_owned();
-    let mut rgb = Vec::with_capacity((w * h * 3) as usize);
-    for px in rgba.as_chunks::<4>().0 {
-        rgb.push(px[0]);
-        rgb.push(px[1]);
-        rgb.push(px[2]);
+    let rgba_bytes = clipboard_image.bytes.into_owned();
+    let mut rgb_bytes = Vec::with_capacity((width * height * 3) as usize);
+    for pixel in rgba_bytes.as_chunks::<4>().0 {
+        rgb_bytes.push(pixel[0]);
+        rgb_bytes.push(pixel[1]);
+        rgb_bytes.push(pixel[2]);
     }
-    RgbImage::from_raw(w, h, rgb)
+    RgbImage::from_raw(width, height, rgb_bytes)
 }
 
 /// 将指定文本字符串复制到系统剪贴板。
 #[cfg(feature = "gui")]
 pub fn copy_text_to_clipboard(text: &str) -> Result<(), String> {
-    let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
-    cb.set_text(text.to_string()).map_err(|e| e.to_string())
+    let mut clipboard = arboard::Clipboard::new().map_err(|err| err.to_string())?;
+    clipboard
+        .set_text(text.to_string())
+        .map_err(|err| err.to_string())
 }

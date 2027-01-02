@@ -35,8 +35,8 @@ const APP_USER_MODEL_ID: &str = "GundamSlave.BackpackGridTool";
 #[cfg(feature = "gui")]
 const CF_HDROP: u32 = 15;
 
-fn to_wide_null(s: &str) -> Vec<u16> {
-    OsStr::new(s)
+fn to_wide_null(text: &str) -> Vec<u16> {
+    OsStr::new(text)
         .encode_wide()
         .chain(std::iter::once(0))
         .collect()
@@ -49,23 +49,23 @@ pub fn set_windows_app_id() {
     }
 }
 
-pub fn show_error_box(title: &str, msg: &str) {
-    let wt = to_wide_null(title);
-    let wm = to_wide_null(msg);
+pub fn show_error_box(title: &str, message: &str) {
+    let wide_title = to_wide_null(title);
+    let wide_message = to_wide_null(message);
     unsafe {
         MessageBoxW(
             std::ptr::null_mut() as HWND,
-            wm.as_ptr(),
-            wt.as_ptr(),
+            wide_message.as_ptr(),
+            wide_title.as_ptr(),
             MB_OK | MB_ICONERROR,
         );
     }
 }
 
 /// 若当前非管理员进程则通过 UAC `runas` 重新拉起自身并退出（可通过 `--no-admin` 或 `BAGBUDDY_NO_ADMIN` 跳过）。
-pub fn ensure_admin(lang: UiLang) {
+pub fn ensure_admin(language: UiLang) {
     if std::env::var("BAGBUDDY_NO_ADMIN").is_ok()
-        || std::env::args().any(|a| a == "--no-admin")
+        || std::env::args().any(|arg| arg == "--no-admin")
     {
         return;
     }
@@ -73,77 +73,77 @@ pub fn ensure_admin(lang: UiLang) {
     if is_admin {
         return;
     }
-    if let Ok(exe) = std::env::current_exe() {
-        let exe_w = to_wide_null(&exe.to_string_lossy());
-        let verb_w = to_wide_null("runas");
-        let params: String = std::env::args()
+    if let Ok(exe_path) = std::env::current_exe() {
+        let wide_exe = to_wide_null(&exe_path.to_string_lossy());
+        let wide_verb = to_wide_null("runas");
+        let quoted_args: String = std::env::args()
             .skip(1)
-            .map(|a| format!("\"{}\"", a.replace('"', "\\\"")))
+            .map(|arg| format!("\"{}\"", arg.replace('"', "\\\"")))
             .collect::<Vec<_>>()
             .join(" ");
-        let params_w = if params.is_empty() {
+        let wide_params = if quoted_args.is_empty() {
             None
         } else {
-            Some(to_wide_null(&params))
+            Some(to_wide_null(&quoted_args))
         };
-        let rc = unsafe {
+        let exec_result = unsafe {
             ShellExecuteW(
                 std::ptr::null_mut(),
-                verb_w.as_ptr(),
-                exe_w.as_ptr(),
-                params_w
+                wide_verb.as_ptr(),
+                wide_exe.as_ptr(),
+                wide_params
                     .as_ref()
-                    .map(|v| v.as_ptr())
+                    .map(|wide| wide.as_ptr())
                     .unwrap_or(std::ptr::null()),
                 std::ptr::null(),
                 SW_SHOWNORMAL,
             )
         };
         // ShellExecuteW returns > 32 on success; <= 32 indicates failure or UAC cancellation.
-        if (rc as isize) <= 32 {
-            show_error_box(tr(lang, "admin_title"), tr(lang, "admin_msg"));
+        if (exec_result as isize) <= 32 {
+            show_error_box(tr(language, "admin_title"), tr(language, "admin_msg"));
         }
     }
     std::process::exit(0);
 }
 
-pub fn set_process_priority(high: bool) {
+pub fn set_process_priority(high_priority: bool) {
     unsafe {
-        let proc: HANDLE = GetCurrentProcess();
-        let class = if high {
+        let process_handle: HANDLE = GetCurrentProcess();
+        let priority_class = if high_priority {
             HIGH_PRIORITY_CLASS
         } else {
             NORMAL_PRIORITY_CLASS
         };
-        let _ = SetPriorityClass(proc, class);
+        let _ = SetPriorityClass(process_handle, priority_class);
     }
 }
 
 pub fn screen_size() -> (i32, i32) {
     unsafe {
-        let w = GetSystemMetrics(SM_CXSCREEN).max(1);
-        let h = GetSystemMetrics(SM_CYSCREEN).max(1);
-        (w, h)
+        let width = GetSystemMetrics(SM_CXSCREEN).max(1);
+        let height = GetSystemMetrics(SM_CYSCREEN).max(1);
+        (width, height)
     }
 }
 
 pub fn get_cursor() -> Option<(i32, i32)> {
-    let mut pt = POINT { x: 0, y: 0 };
-    let ok = unsafe { GetCursorPos(&mut pt) };
-    if ok != 0 {
-        Some((pt.x, pt.y))
+    let mut cursor_point = POINT { x: 0, y: 0 };
+    let succeeded = unsafe { GetCursorPos(&mut cursor_point) };
+    if succeeded != 0 {
+        Some((cursor_point.x, cursor_point.y))
     } else {
         None
     }
 }
 
-fn send_rel(dx: i32, dy: i32) {
-    let inp = INPUT {
+fn send_rel(delta_x: i32, delta_y: i32) {
+    let mouse_input = INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
             mi: MOUSEINPUT {
-                dx,
-                dy,
+                dx: delta_x,
+                dy: delta_y,
                 mouseData: 0,
                 dwFlags: MOUSEEVENTF_MOVE,
                 time: 0,
@@ -152,16 +152,16 @@ fn send_rel(dx: i32, dy: i32) {
         },
     };
     unsafe {
-        SendInput(1, &inp, std::mem::size_of::<INPUT>() as i32);
+        SendInput(1, &mouse_input, std::mem::size_of::<INPUT>() as i32);
     }
 }
 
 // Sleep while >1.5ms remain, then spin for sub-millisecond timing accuracy.
-fn precise_wait(dur: Duration) {
+fn precise_wait(duration: Duration) {
     let start = Instant::now();
-    while start.elapsed() < dur {
-        let rem = dur.saturating_sub(start.elapsed());
-        if rem > Duration::from_micros(1500) {
+    while start.elapsed() < duration {
+        let remaining = duration.saturating_sub(start.elapsed());
+        if remaining > Duration::from_micros(1500) {
             std::thread::sleep(Duration::from_millis(1));
         } else {
             std::hint::spin_loop();
@@ -170,35 +170,35 @@ fn precise_wait(dur: Duration) {
 }
 
 /// 闭环相对鼠标滑移：多步 `SendInput` 相对位移逼近目标点（兼顾游戏原始输入与加速曲线补偿），末尾 `SetCursorPos` 精确对齐。
-pub fn send_cursor(tx: i32, ty: i32) {
-    let Some((x0, y0)) = get_cursor() else {
+pub fn send_cursor(target_x: i32, target_y: i32) {
+    let Some((start_x, start_y)) = get_cursor() else {
         unsafe {
-            let _ = SetCursorPos(tx, ty);
+            let _ = SetCursorPos(target_x, target_y);
         }
         return;
     };
-    let dx_total = tx - x0;
-    let dy_total = ty - y0;
-    let dist = dx_total.abs().max(dy_total.abs());
-    if dist <= 0 {
+    let total_delta_x = target_x - start_x;
+    let total_delta_y = target_y - start_y;
+    let max_distance = total_delta_x.abs().max(total_delta_y.abs());
+    if max_distance <= 0 {
         unsafe {
-            let _ = SetCursorPos(tx, ty);
+            let _ = SetCursorPos(target_x, target_y);
         }
         return;
     }
 
-    let steps: i32 = if dist < 80 {
+    let step_count: i32 = if max_distance < 80 {
         8
-    } else if dist < 250 {
+    } else if max_distance < 250 {
         14
-    } else if dist < 500 {
+    } else if max_distance < 500 {
         22
     } else {
         26
     };
-    let delay = if steps <= 14 {
+    let step_delay = if step_count <= 14 {
         Duration::from_micros(500)
-    } else if steps <= 22 {
+    } else if step_count <= 22 {
         Duration::from_micros(600)
     } else {
         Duration::from_micros(700)
@@ -208,43 +208,46 @@ pub fn send_cursor(tx: i32, ty: i32) {
     unsafe {
         timeBeginPeriod(1);
     }
-    for i in 1..=steps {
-        let x1 = x0 as f64 + (dx_total as f64) * (i as f64) / (steps as f64);
-        let y1 = y0 as f64 + (dy_total as f64) * (i as f64) / (steps as f64);
-        let (cx, cy) = get_cursor().unwrap_or((x1 as i32, y1 as i32));
-        send_rel((x1 - cx as f64) as i32, (y1 - cy as f64) as i32);
-        precise_wait(delay);
+    for step_index in 1..=step_count {
+        let next_x = start_x as f64 + (total_delta_x as f64) * (step_index as f64) / (step_count as f64);
+        let next_y = start_y as f64 + (total_delta_y as f64) * (step_index as f64) / (step_count as f64);
+        let (current_x, current_y) = get_cursor().unwrap_or((next_x as i32, next_y as i32));
+        send_rel(
+            (next_x - current_x as f64) as i32,
+            (next_y - current_y as f64) as i32,
+        );
+        precise_wait(step_delay);
     }
     unsafe {
         timeEndPeriod(1);
-        let _ = SetCursorPos(tx, ty);
+        let _ = SetCursorPos(target_x, target_y);
     }
 }
 
-/// 采样屏幕坐标 `(sx, sy)` 的 RGB 颜色值（失败或越界返回 `None`）。
-pub fn sample_screen_rgb(sx: i32, sy: i32) -> Option<(u8, u8, u8)> {
+/// 采样屏幕坐标 `(screen_x, screen_y)` 的 RGB 颜色值（失败或越界返回 `None`）。
+pub fn sample_screen_rgb(screen_x: i32, screen_y: i32) -> Option<(u8, u8, u8)> {
     unsafe {
-        let hdc = GetDC(std::ptr::null_mut());
-        if hdc.is_null() {
+        let screen_dc = GetDC(std::ptr::null_mut());
+        if screen_dc.is_null() {
             return None;
         }
-        let color = GetPixel(hdc, sx, sy);
-        ReleaseDC(std::ptr::null_mut(), hdc);
-        if color == u32::MAX {
+        let pixel_color = GetPixel(screen_dc, screen_x, screen_y);
+        ReleaseDC(std::ptr::null_mut(), screen_dc);
+        if pixel_color == u32::MAX {
             return None;
         }
-        let r = (color & 0xFF) as u8;
-        let g = ((color >> 8) & 0xFF) as u8;
-        let b = ((color >> 16) & 0xFF) as u8;
-        Some((r, g, b))
+        let red = (pixel_color & 0xFF) as u8;
+        let green = ((pixel_color >> 8) & 0xFF) as u8;
+        let blue = ((pixel_color >> 16) & 0xFF) as u8;
+        Some((red, green, blue))
     }
 }
 
-pub fn is_vk_down(vk: u16) -> bool {
-    if vk == 0 {
+pub fn is_vk_down(virtual_key: u16) -> bool {
+    if virtual_key == 0 {
         return false;
     }
-    unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 }
+    unsafe { (GetAsyncKeyState(virtual_key as i32) as u16 & 0x8000) != 0 }
 }
 
 #[cfg(feature = "gui")]
@@ -254,18 +257,24 @@ fn clipboard_hdrop_first_path() -> Option<PathBuf> {
             return None;
         }
         let mut result = None;
-        let h = GetClipboardData(CF_HDROP);
-        if !h.is_null() {
-            let hdrop = h as HDROP;
-            let count = DragQueryFileW(hdrop, u32::MAX, std::ptr::null_mut(), 0);
-            if count > 0 {
-                let len = DragQueryFileW(hdrop, 0, std::ptr::null_mut(), 0);
-                if len > 0 {
-                    let mut buf = vec![0u16; (len as usize) + 1];
-                    let written = DragQueryFileW(hdrop, 0, buf.as_mut_ptr(), buf.len() as u32);
-                    if written > 0 {
-                        let s = String::from_utf16_lossy(&buf[..written as usize]);
-                        result = Some(PathBuf::from(s));
+        let drop_handle = GetClipboardData(CF_HDROP);
+        if !drop_handle.is_null() {
+            let hdrop_handle = drop_handle as HDROP;
+            let file_count = DragQueryFileW(hdrop_handle, u32::MAX, std::ptr::null_mut(), 0);
+            if file_count > 0 {
+                let path_len = DragQueryFileW(hdrop_handle, 0, std::ptr::null_mut(), 0);
+                if path_len > 0 {
+                    let mut wide_buffer = vec![0u16; (path_len as usize) + 1];
+                    let written_chars = DragQueryFileW(
+                        hdrop_handle,
+                        0,
+                        wide_buffer.as_mut_ptr(),
+                        wide_buffer.len() as u32,
+                    );
+                    if written_chars > 0 {
+                        let path_str =
+                            String::from_utf16_lossy(&wide_buffer[..written_chars as usize]);
+                        result = Some(PathBuf::from(path_str));
                     }
                 }
             }
@@ -278,12 +287,12 @@ fn clipboard_hdrop_first_path() -> Option<PathBuf> {
 /// 从剪贴板获取图片：优先读取位图，其次回退解析资源管理器复制的文件（`CF_HDROP`）。
 #[cfg(feature = "gui")]
 pub fn grab_clipboard_image() -> Result<Option<RgbImage>, String> {
-    if let Some(buf) = super::grab_arboard_image() {
-        return Ok(Some(buf));
+    if let Some(image_buf) = super::grab_arboard_image() {
+        return Ok(Some(image_buf));
     }
     if let Some(path) = clipboard_hdrop_first_path() {
-        let dyn_img = image::open(&path).map_err(|e| e.to_string())?;
-        return Ok(Some(dyn_img.to_rgb8()));
+        let decoded_image = image::open(&path).map_err(|err| err.to_string())?;
+        return Ok(Some(decoded_image.to_rgb8()));
     }
     Ok(None)
 }

@@ -61,9 +61,9 @@ pub const POLL_HOTKEY_ACTIONS: &[&str] = &[
 ];
 
 /// 判断动作是否属于高频导航类（长按使用更短的首连延迟与连发间隔）。
-pub fn is_cell_like_action(act: &str) -> bool {
+pub fn is_cell_like_action(action_name: &str) -> bool {
     matches!(
-        act,
+        action_name,
         "cell_left"
             | "cell_right"
             | "cell_up"
@@ -81,9 +81,9 @@ pub fn is_cell_like_action(act: &str) -> bool {
 
 /// 生成包含全部动作键位的默认快捷键映射表。
 pub fn default_hotkeys() -> BTreeMap<String, String> {
-    let mut m = BTreeMap::new();
-    for &act in ALL_HOTKEY_ACTIONS {
-        let def = match act {
+    let mut hotkeys = BTreeMap::new();
+    for &action_name in ALL_HOTKEY_ACTIONS {
+        let default_binding = match action_name {
             "cell_left" => "left",
             "cell_right" => "right",
             "cell_up" => "up",
@@ -92,23 +92,25 @@ pub fn default_hotkeys() -> BTreeMap<String, String> {
             "next_region" => "next",
             _ => "",
         };
-        m.insert(act.to_string(), def.to_string());
+        hotkeys.insert(action_name.to_string(), default_binding.to_string());
     }
-    m
+    hotkeys
 }
 
 /// 规范化从配置加载的快捷键表，并自动迁移旧版 `region_*` 键位后清空遗留槽位。
-pub fn normalize_loaded_hotkeys(raw: Option<&BTreeMap<String, String>>) -> BTreeMap<String, String> {
+pub fn normalize_loaded_hotkeys(
+    raw_hotkeys: Option<&BTreeMap<String, String>>,
+) -> BTreeMap<String, String> {
     let mut keys = default_hotkeys();
-    if let Some(map) = raw {
-        for (k, v) in map {
-            if keys.contains_key(k) {
+    if let Some(source_map) = raw_hotkeys {
+        for (action_name, raw_key_symbol) in source_map {
+            if keys.contains_key(action_name) {
                 keys.insert(
-                    k.clone(),
-                    if v.is_empty() {
+                    action_name.clone(),
+                    if raw_key_symbol.is_empty() {
                         String::new()
                     } else {
-                        norm_keysym(v)
+                        norm_keysym(raw_key_symbol)
                     },
                 );
             }
@@ -117,42 +119,60 @@ pub fn normalize_loaded_hotkeys(raw: Option<&BTreeMap<String, String>>) -> BTree
 
     // Migrate legacy `region_*` bindings into empty `prev/next_region` and `cell_*` slots,
     // then clear the legacy slots so they cannot collide during hotkey polling.
-    let reg_left = keys.get("region_left").cloned().unwrap_or_default();
-    let reg_right = keys.get("region_right").cloned().unwrap_or_default();
-    let reg_up = keys.get("region_up").cloned().unwrap_or_default();
-    let reg_down = keys.get("region_down").cloned().unwrap_or_default();
+    let legacy_region_left = keys.get("region_left").cloned().unwrap_or_default();
+    let legacy_region_right = keys.get("region_right").cloned().unwrap_or_default();
+    let legacy_region_up = keys.get("region_up").cloned().unwrap_or_default();
+    let legacy_region_down = keys.get("region_down").cloned().unwrap_or_default();
 
-    if keys.get("prev_region").map(|s| s.is_empty()).unwrap_or(true) && !reg_left.is_empty() {
-        keys.insert("prev_region".to_string(), reg_left.clone());
+    if keys
+        .get("prev_region")
+        .map(|binding| binding.is_empty())
+        .unwrap_or(true)
+        && !legacy_region_left.is_empty()
+    {
+        keys.insert("prev_region".to_string(), legacy_region_left.clone());
     }
-    if keys.get("next_region").map(|s| s.is_empty()).unwrap_or(true) && !reg_right.is_empty() {
-        keys.insert("next_region".to_string(), reg_right.clone());
+    if keys
+        .get("next_region")
+        .map(|binding| binding.is_empty())
+        .unwrap_or(true)
+        && !legacy_region_right.is_empty()
+    {
+        keys.insert("next_region".to_string(), legacy_region_right.clone());
     }
-    for (cell_act, legacy, fallback) in [
-        ("cell_left", reg_left.as_str(), "left"),
-        ("cell_right", reg_right.as_str(), "right"),
-        ("cell_up", reg_up.as_str(), "up"),
-        ("cell_down", reg_down.as_str(), "down"),
+    for (cell_action, legacy_binding, fallback_binding) in [
+        ("cell_left", legacy_region_left.as_str(), "left"),
+        ("cell_right", legacy_region_right.as_str(), "right"),
+        ("cell_up", legacy_region_up.as_str(), "up"),
+        ("cell_down", legacy_region_down.as_str(), "down"),
     ] {
-        if keys.get(cell_act).map(|s| s.is_empty()).unwrap_or(true) {
-            let val = if !legacy.is_empty() { legacy } else { fallback };
-            keys.insert(cell_act.to_string(), val.to_string());
+        if keys
+            .get(cell_action)
+            .map(|binding| binding.is_empty())
+            .unwrap_or(true)
+        {
+            let resolved_binding = if !legacy_binding.is_empty() {
+                legacy_binding
+            } else {
+                fallback_binding
+            };
+            keys.insert(cell_action.to_string(), resolved_binding.to_string());
         }
     }
-    for legacy_act in ["region_left", "region_right", "region_up", "region_down"] {
-        keys.insert(legacy_act.to_string(), String::new());
+    for legacy_action in ["region_left", "region_right", "region_up", "region_down"] {
+        keys.insert(legacy_action.to_string(), String::new());
     }
     keys
 }
 
 /// 查询指定动作当前生效的键名（为空时为核心导航动作回退内置默认值）。
-pub fn effective_key<'a>(hotkeys: &'a BTreeMap<String, String>, act: &str) -> &'a str {
-    if let Some(v) = hotkeys.get(act) {
-        if !v.is_empty() {
-            return v.as_str();
+pub fn effective_key<'a>(hotkeys: &'a BTreeMap<String, String>, action_name: &str) -> &'a str {
+    if let Some(binding) = hotkeys.get(action_name) {
+        if !binding.is_empty() {
+            return binding.as_str();
         }
     }
-    match act {
+    match action_name {
         "cell_left" => "left",
         "cell_right" => "right",
         "cell_up" => "up",
@@ -164,9 +184,9 @@ pub fn effective_key<'a>(hotkeys: &'a BTreeMap<String, String>, act: &str) -> &'
 }
 
 /// 将任意大小写或别名键名标准化为内部统一 keysym。
-pub fn norm_keysym(sym: &str) -> String {
-    let s = sym.trim().to_ascii_lowercase();
-    match s.as_str() {
+pub fn norm_keysym(raw_key_symbol: &str) -> String {
+    let normalized = raw_key_symbol.trim().to_ascii_lowercase();
+    match normalized.as_str() {
         "kp_left" => "left".to_string(),
         "kp_right" => "right".to_string(),
         "kp_up" => "up".to_string(),
@@ -178,14 +198,14 @@ pub fn norm_keysym(sym: &str) -> String {
         "pagedown" => "next".to_string(),
         "enter" => "return".to_string(),
         "esc" => "escape".to_string(),
-        _ => s,
+        _ => normalized,
     }
 }
 
 /// 将标准 keysym 转换为 Windows 虚拟键码（`VK_*`），未知键返回 `0`。
-pub fn vk_of(keysym: &str) -> u16 {
-    let s = norm_keysym(keysym);
-    match s.as_str() {
+pub fn vk_of(key_symbol: &str) -> u16 {
+    let normalized = norm_keysym(key_symbol);
+    match normalized.as_str() {
         "left" => 0x25,
         "up" => 0x26,
         "right" => 0x27,
@@ -235,11 +255,11 @@ pub fn vk_of(keysym: &str) -> u16 {
         "numpad8" | "kp_8" => 0x68,
         "numpad9" | "kp_9" => 0x69,
         _ => {
-            let bytes = s.as_bytes();
+            let bytes = normalized.as_bytes();
             if bytes.len() == 1 {
-                let b = bytes[0].to_ascii_uppercase();
-                if b.is_ascii_alphanumeric() {
-                    return b as u16;
+                let ascii_byte = bytes[0].to_ascii_uppercase();
+                if ascii_byte.is_ascii_alphanumeric() {
+                    return ascii_byte as u16;
                 }
             }
             0
@@ -248,12 +268,12 @@ pub fn vk_of(keysym: &str) -> u16 {
 }
 
 /// 将内部 keysym 格式化为面向 UI 展示的友好标签。
-pub fn pretty_key(keysym: &str) -> String {
-    let s = norm_keysym(keysym);
-    if s.is_empty() {
+pub fn pretty_key(key_symbol: &str) -> String {
+    let normalized = norm_keysym(key_symbol);
+    if normalized.is_empty() {
         return String::new();
     }
-    match s.as_str() {
+    match normalized.as_str() {
         "left" => "←".to_string(),
         "right" => "→".to_string(),
         "up" => "↑".to_string(),
@@ -275,53 +295,55 @@ pub fn pretty_key(keysym: &str) -> String {
         "numpad8" | "kp_8" => "小键盘8".to_string(),
         "numpad9" | "kp_9" => "小键盘9".to_string(),
         _ => {
-            if (s.starts_with('f') && s[1..].chars().all(|c| c.is_ascii_digit()) && s.len() > 1)
-                || s.len() == 1
+            if (normalized.starts_with('f')
+                && normalized[1..].chars().all(|ch| ch.is_ascii_digit())
+                && normalized.len() > 1)
+                || normalized.len() == 1
             {
-                s.to_ascii_uppercase()
+                normalized.to_ascii_uppercase()
             } else {
-                s
+                normalized
             }
         }
     }
 }
 
 /// 获取快捷键动作在对话框中的完整国际化标题。
-pub fn hotkey_action_title(lang: UiLang, act: &str) -> &'static str {
-    match act {
-        "toggle_mouse" => tr(lang, "hk_full_toggle_mouse"),
-        "toggle_overlay" => tr(lang, "hk_full_toggle_overlay"),
-        "toggle_global_lock" => tr(lang, "hk_full_toggle_global_lock"),
-        "prev_region" => tr(lang, "hk_prev_region"),
-        "next_region" => tr(lang, "hk_next_region"),
-        "cell_left" => tr(lang, "hk_cell_left"),
-        "cell_right" => tr(lang, "hk_cell_right"),
-        "cell_up" => tr(lang, "hk_cell_up"),
-        "cell_down" => tr(lang, "hk_cell_down"),
-        "prev_layout" => tr(lang, "hk_prev_layout"),
-        "next_layout" => tr(lang, "hk_next_layout"),
-        "cell_home" => tr(lang, "hk_cell_home"),
-        "cell_again" => tr(lang, "hk_cell_again"),
+pub fn hotkey_action_title(language: UiLang, action_name: &str) -> &'static str {
+    match action_name {
+        "toggle_mouse" => tr(language, "hk_full_toggle_mouse"),
+        "toggle_overlay" => tr(language, "hk_full_toggle_overlay"),
+        "toggle_global_lock" => tr(language, "hk_full_toggle_global_lock"),
+        "prev_region" => tr(language, "hk_prev_region"),
+        "next_region" => tr(language, "hk_next_region"),
+        "cell_left" => tr(language, "hk_cell_left"),
+        "cell_right" => tr(language, "hk_cell_right"),
+        "cell_up" => tr(language, "hk_cell_up"),
+        "cell_down" => tr(language, "hk_cell_down"),
+        "prev_layout" => tr(language, "hk_prev_layout"),
+        "next_layout" => tr(language, "hk_next_layout"),
+        "cell_home" => tr(language, "hk_cell_home"),
+        "cell_again" => tr(language, "hk_cell_again"),
         _ => "?",
     }
 }
 
 /// 获取快捷键动作在底部快捷栏中的简短国际化标题。
-pub fn hotkey_short_title(lang: UiLang, act: &str) -> &'static str {
-    match act {
-        "toggle_mouse" => tr(lang, "hk_toggle_mouse"),
-        "toggle_overlay" => tr(lang, "hk_toggle_overlay"),
-        "toggle_global_lock" => tr(lang, "hk_toggle_global_lock"),
-        "prev_region" => tr(lang, "hk_prev_region"),
-        "next_region" => tr(lang, "hk_next_region"),
-        "cell_left" => tr(lang, "hk_cell_left"),
-        "cell_right" => tr(lang, "hk_cell_right"),
-        "cell_up" => tr(lang, "hk_cell_up"),
-        "cell_down" => tr(lang, "hk_cell_down"),
-        "prev_layout" => tr(lang, "hk_prev_layout"),
-        "next_layout" => tr(lang, "hk_next_layout"),
-        "cell_home" => tr(lang, "hk_cell_home"),
-        "cell_again" => tr(lang, "hk_cell_again"),
+pub fn hotkey_short_title(language: UiLang, action_name: &str) -> &'static str {
+    match action_name {
+        "toggle_mouse" => tr(language, "hk_toggle_mouse"),
+        "toggle_overlay" => tr(language, "hk_toggle_overlay"),
+        "toggle_global_lock" => tr(language, "hk_toggle_global_lock"),
+        "prev_region" => tr(language, "hk_prev_region"),
+        "next_region" => tr(language, "hk_next_region"),
+        "cell_left" => tr(language, "hk_cell_left"),
+        "cell_right" => tr(language, "hk_cell_right"),
+        "cell_up" => tr(language, "hk_cell_up"),
+        "cell_down" => tr(language, "hk_cell_down"),
+        "prev_layout" => tr(language, "hk_prev_layout"),
+        "next_layout" => tr(language, "hk_next_layout"),
+        "cell_home" => tr(language, "hk_cell_home"),
+        "cell_again" => tr(language, "hk_cell_again"),
         _ => "?",
     }
 }
@@ -410,8 +432,8 @@ pub fn egui_key_to_keysym(key: egui::Key) -> Option<&'static str> {
 }
 
 /// 将 Windows 虚拟键码（`VK_*`）反向转换为标准 keysym。
-pub fn vk_to_keysym(vk: u16) -> Option<String> {
-    Some(match vk {
+pub fn vk_to_keysym(virtual_key: u16) -> Option<String> {
+    Some(match virtual_key {
         0x25 => "left".into(),
         0x26 => "up".into(),
         0x27 => "right".into(),
@@ -438,10 +460,10 @@ pub fn vk_to_keysym(vk: u16) -> Option<String> {
         0xBA => "semicolon".into(),
         0xDE => "apostrophe".into(),
         0xC0 => "grave".into(),
-        0x70..=0x7B => format!("f{}", vk - 0x6F),
-        0x60..=0x69 => format!("numpad{}", vk - 0x60),
-        0x30..=0x39 => ((vk as u8) as char).to_string(),
-        0x41..=0x5A => ((vk as u8) as char).to_ascii_lowercase().to_string(),
+        0x70..=0x7B => format!("f{}", virtual_key - 0x6F),
+        0x60..=0x69 => format!("numpad{}", virtual_key - 0x60),
+        0x30..=0x39 => ((virtual_key as u8) as char).to_string(),
+        0x41..=0x5A => ((virtual_key as u8) as char).to_ascii_lowercase().to_string(),
         _ => return None,
     })
 }
