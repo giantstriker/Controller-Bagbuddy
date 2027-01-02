@@ -20,63 +20,104 @@ jobs:
 
       - name: Setup Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
-      - name: Run full tests (GUI + SDK + FFI + CLI)
+      - name: Lint default zero-GUI SDK (clippy)
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Test default zero-GUI SDK
         run: cargo test --verbose
 
-      - name: Run headless SDK tests (--no-default-features)
-        run: cargo test --no-default-features --verbose
+      - name: Run Rust SDK example
+        run: cargo run --example rust_sdk_demo
 
-      - name: Build release binary & C ABI DLL
-        run: cargo build --release --verbose
+      - name: Lint interactive Demo GUI (clippy)
+        run: cargo clippy --features demo-gui --all-targets -- -D warnings
 
-      - name: Smoke test release CLI & JSON-RPC
+      - name: Test interactive Demo GUI
+        run: cargo test --features demo-gui --verbose
+
+      - name: Build headless SDK DLL (zero-GUI default)
+        run: cargo build --release --lib --verbose
+
+      - name: Stage headless SDK package
+        shell: pwsh
+        run: |
+          $stage = "sdk_stage"
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $stage
+          New-Item -ItemType Directory -Force -Path "$stage\include", "$stage\examples" | Out-Null
+          Copy-Item "target\release\controller_bagbuddy.dll" "$stage\"
+          if (Test-Path "target\release\controller_bagbuddy.dll.lib") {
+            Copy-Item "target\release\controller_bagbuddy.dll.lib" "$stage\"
+          }
+          Copy-Item "include\bagbuddy.h" "$stage\include\"
+          Copy-Item "examples\c_ffi_demo.c" "$stage\examples\"
+          Copy-Item "README.md" "$stage\"
+          $dll = Get-Item "$stage\controller_bagbuddy.dll"
+          Write-Host ("Headless SDK DLL size: {0:N0} bytes ({1:N2} KiB)" -f $dll.Length, ($dll.Length / 1KB))
+
+      - name: Upload Headless SDK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Controller-Bagbuddy-SDK-win64
+          path: sdk_stage/
+
+      - name: Build interactive Demo GUI EXE (--features demo-gui)
+        run: cargo build --release --features demo-gui --bin Controller-Bagbuddy --verbose
+
+      - name: Smoke test Demo EXE CLI & JSON-RPC
         shell: pwsh
         run: |
           .\target\release\Controller-Bagbuddy.exe --version
           @('{"cmd":"status","id":1}', '{"cmd":"quit","id":2}') | .\target\release\Controller-Bagbuddy.exe --json-rpc --no-admin
+          $exe = Get-Item "target\release\Controller-Bagbuddy.exe"
+          Write-Host ("Demo GUI EXE size: {0:N0} bytes ({1:N2} MiB)" -f $exe.Length, ($exe.Length / 1MB))
 
-      - name: Upload Windows EXE, DLL & C Header artifacts
+      - name: Stage interactive Demo GUI package
+        shell: pwsh
+        run: |
+          $stage = "demo_stage"
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $stage
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target\release\Controller-Bagbuddy.exe" "$stage\"
+          Copy-Item -Recurse "configs" "$stage\configs"
+          Copy-Item "active_config.json" "$stage\"
+
+      - name: Upload Interactive Demo artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Controller-Bagbuddy-win64
-          path: |
-            target/release/Controller-Bagbuddy.exe
-            target/release/controller_bagbuddy.dll
-            include/bagbuddy.h
+          name: Controller-Bagbuddy-Demo-win64
+          path: demo_stage/
 
-      - name: Package release zip (tag v*)
+      - name: Package dual release zips (tag v*)
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          $stage = "release_stage"
-          New-Item -ItemType Directory -Force -Path "$stage\include" | Out-Null
-          Copy-Item "target\release\Controller-Bagbuddy.exe" "$stage\"
-          Copy-Item "target\release\controller_bagbuddy.dll" "$stage\"
-          Copy-Item "include\bagbuddy.h" "$stage\include\"
-          Copy-Item -Recurse "configs" "$stage\configs"
-          Copy-Item "active_config.json" "$stage\"
-          Copy-Item "README.md" "$stage\"
-          Compress-Archive -Path "$stage\*" -DestinationPath "Controller-Bagbuddy-$tag-win64.zip" -Force
+          Compress-Archive -Path "sdk_stage\*" -DestinationPath "Controller-Bagbuddy-SDK-$tag-win64.zip" -Force
+          Compress-Archive -Path "demo_stage\*" -DestinationPath "Controller-Bagbuddy-Demo-$tag-win64.zip" -Force
 
-      - name: Upload release zip artifact (tag v*)
+      - name: Upload release zip artifacts (tag v*)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@v4
         with:
-          name: Controller-Bagbuddy-${{ github.ref_name }}-win64-zip
-          path: Controller-Bagbuddy-${{ github.ref_name }}-win64.zip
+          name: Controller-Bagbuddy-${{ github.ref_name }}-release-zips
+          path: |
+            Controller-Bagbuddy-SDK-${{ github.ref_name }}-win64.zip
+            Controller-Bagbuddy-Demo-${{ github.ref_name }}-win64.zip
 
-      - name: Publish GitHub Release (tag v*)
+      - name: Publish dual GitHub Release (tag v*)
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = "${{ github.ref_name }}"
-          $zip = "Controller-Bagbuddy-$tag-win64.zip"
+          $sdkZip = "Controller-Bagbuddy-SDK-$tag-win64.zip"
+          $demoZip = "Controller-Bagbuddy-Demo-$tag-win64.zip"
           if (gh release view $tag 2>$null) {
-            gh release upload $tag $zip --clobber
+            gh release upload $tag $sdkZip $demoZip --clobber
           } else {
-            gh release create $tag $zip --title "Controller Bagbuddy $tag" --generate-notes
+            gh release create $tag $sdkZip $demoZip --title "Controller Bagbuddy $tag" --generate-notes
           }

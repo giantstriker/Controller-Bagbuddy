@@ -2,72 +2,35 @@
 
 <img src="bagbuddy-icon-256.png" alt="Controller Bagbuddy" width="128">
 
-界面默认中文。软件左侧点 **中文 / English** 可切换界面语言。
+界面默认中文。Demo 左侧点 **中文 / English** 可切换界面语言。英文说明在文末折叠区，点开即可在本页阅读，不用跳到别的文件。
 
-英文说明在文末折叠区，点开即可在本页阅读，不用跳到别的文件。
+**超轻量级背包/网格导航 SDK**（默认零 GUI、零图像解码、零剪贴板膨胀，100% 纯 Rust 原生实现），面向需要接入格子网格计算、跨区跳转、特征点识色与闭环平滑移鼠的外部宿主软件。随仓库提供的发行版 EXE（`Controller-Bagbuddy.exe`，通过 `--features demo-gui` 编译）作为 **交互式可视化 Demo 与配置绘制工具**，用于直观框选大区、取色标点、测试移鼠，并导出标准 `configs/*.json` 供宿主软件直接加载。
 
-根据截图划分背包格子，热键极快滑动鼠标定位。**100% 原生 Rust 重写**（零 Python / Pillow / PyInstaller 依赖），同时提供桌面 GUI、可嵌入 Rust SDK、C ABI 动态库与 JSON-RPC 命令行桥接。
+## 产品定位与三大集成方式
 
-## 项目简介
+Controller Bagbuddy 采用 **SDK-first** 架构，默认编译（`default = []`）**仅依赖 `serde`、`serde_json` 与（Windows 下的）`windows-sys`**，不引入 `egui`/`eframe`/`rfd`/`image`/`arboard` 等任何重型 GUI 或图像编解码依赖，提供 **3 种开箱即用的外部软件集成路径**：
 
-在背包、仓库、商店这类格子界面上截一张图，把大区框出来，填上列和行。激活之后，方向热键会把鼠标滑到相邻格子上，用来对准，不代替你点击。
+1. **Rust Crate SDK（默认零 GUI，极简依赖）**：直接引入 `controller-bagbuddy` 嵌入 `BagbuddyEngine` 与事件回调 `BagbuddyCallbacks`。
+2. **超轻量 C ABI 动态库（`controller_bagbuddy.dll` + `include/bagbuddy.h`）**：默认无头构建生成的原生 C ABI DLL，22 个空指针与 `catch_unwind` 安全导出函数，可直接胶水接入 C / C++ / C# / Python / Node.js。
+3. **JSON-RPC 标准输入输出桥接（`--json-rpc`）与无头 CLI（`--headless` / `--dump-json`）**：任意脚本、Electron、AutoHotkey 或跨语言进程通过管道收发行分隔 JSON 即可驱动完整引擎。
 
-坐标按「截图左上角 = 屏幕左上角」换算。全屏或无边框、截图和目标分辨率一致时最准。程序只动光标，不读物品、不注入游戏。
+> **发行版双产物说明**：
+> - **`Controller-Bagbuddy-SDK-<tag>-win64.zip`（主力集成包）**：包含零 GUI 超小体积 `controller_bagbuddy.dll`（及导入库 `controller_bagbuddy.dll.lib`）、`include/bagbuddy.h`、`examples/c_ffi_demo.c` 与说明文档。
+> - **`Controller-Bagbuddy-Demo-<tag>-win64.zip`（可视化 Demo / 配置编辑器）**：包含 `Controller-Bagbuddy.exe`（`--features demo-gui` 构建）与样例 `configs/`，用于快速体验功能、在截图上划格子/采特征点，并将生成的 `configs/*.json` 交付给外部宿主 SDK。
 
-本项目现已完全迁移为 **100% 纯 Rust** 原生实现：
+### 集成方式一：Rust Crate SDK（默认零 GUI）
 
-- **零外部运行时**：告别 Python、Tkinter、Pillow 与 PyInstaller，单文件原生 Windows EXE 开箱即用。
-- **极致体积优化**：Release 构建启用 `opt-level = "z"`、`lto = true`、`codegen-units = 1`、`panic = "abort"`、`strip = true`，并将 `egui` / `eframe` / `rfd` 设为可选特性；无头 SDK 模式下零 GUI 依赖。
-- **原生 Win32 穿透覆盖层**：通过原生 GDI / 分层窗口实现全屏置顶、点击穿透辅助线，极低 CPU 与内存占用。
-- **100% 配置兼容**：完全兼容旧版 `configs/*.json`、`active_config.json`、`ui_lang.json`，以及旧根目录 `layouts.json` / `hotkeys.json` 自动迁移。
-- **三大外部集成接口**：既可作为独立桌面工具运行，也能通过 **Rust Crate SDK**、**C ABI DLL（`controller_bagbuddy.dll` + `include/bagbuddy.h`）** 或 **CLI / JSON-RPC 标准输入输出模式** 轻松胶水接入任意第三方软件。
-
-## 功能特性
-
-- [x] 打开截图或从剪贴板粘贴，拖拽划分大区
-- [x] 按列、行自动算格子；落点可选格子中心或左上角
-- [x] 多套界面（背包 / 仓库 / 商店），各自分辨率和切换热键
-- [x] 大区按中心位置双向链接，走到边缘可以跨区
-- [x] 特征点识色，屏幕上的界面变了就自动切布局
-- [x] 热键移鼠：短距离多步 `SendInput` 滑动，最后 `SetCursorPos` 校正落点
-- [x] 原生 Win32 全屏辅助线，当前区绿色、其它区白色，点击穿透
-- [x] 多份配置，不同游戏分开存
-- [x] 中英文界面切换；语言保存在 `ui_lang.json`（默认中文）
-- [x] 三种外部集成方式：Rust Crate SDK / C ABI DLL / CLI JSON-RPC
-
-## 环境要求
-
-- **直接使用 EXE**：Windows 10/11（无需安装任何运行时）。桌面 GUI 模式下如需全局热键和游戏窗口移鼠，程序会自动弹出 UAC 申请管理员权限（命令行或 `--no-admin` 可跳过提权）。
-- **源码编译**：[Rust](https://www.rust-lang.org/) 1.80+（stable 工具链）；也可以直接使用 GitHub Actions 云端自动构建产物，无需在本地保留编译缓存。
-- 非 Windows 平台可编译并打开 GUI 编辑器或使用无头 SDK 计算网格与配置，全局热键与系统移鼠为 Windows 专属。
-
-## 快速开始
-
-1. 打开 [Releases](https://github.com/giantstriker/Controller-Bagbuddy/releases) 或仓库的 **Actions → CI & Release**，下载最新的 Windows 构建包，解压出 `Controller-Bagbuddy.exe`（如需 C/C#/Python 胶水集成，包内同时附带 `controller_bagbuddy.dll` 与 `include/bagbuddy.h`）。
-2. 运行 `Controller-Bagbuddy.exe`，通过 UAC（全局热键需要管理员权限）。
-3. **打开截图** 或 **粘贴截图**。尽量截整屏，和游戏分辨率一致。
-4. 在画布空白处拖出一个大区，填 **列**、**行**。
-5. 底栏把分辨率设成游戏分辨率，或点 **用截图尺寸**。
-6. 底栏点 **激活** 旁边的按键块，按下一个不跟游戏冲突的键。方向键默认已是 ←→↑↓。
-7. 点底栏 **激活**（或按刚绑的键），再用方向键把鼠标滑到格子上。
-
-要从源码编译或接入自己的软件，见下方「外部软件集成（SDK / C ABI / JSON-RPC）」与「构建与测试」。
-
-## 外部软件集成（SDK / C ABI / JSON-RPC）
-
-Controller Bagbuddy 将网格计算、跨区导航、多配置管理、特征点识色、平滑移鼠与屏幕辅助线完全解耦为无头核心引擎，提供 **3 种集成方式** 供外部软件调用：
-
-### 方式一：Rust Crate SDK（零 GUI 极简依赖）
-
-在你的 `Cargo.toml` 中关闭默认 `gui` 特性，即可零 `egui`/`eframe` 依赖地嵌入 `BagbuddyEngine` 与事件回调 `BagbuddyCallbacks`：
+默认特性已为空（`default = []`），无需额外关闭 `default-features`，即可仅以 `serde` + `serde_json` + `windows-sys` 嵌入完整无头引擎：
 
 ```toml
 [dependencies]
-controller-bagbuddy = { git = "https://github.com/giantstriker/Controller-Bagbuddy", default-features = false }
+controller-bagbuddy = { git = "https://github.com/giantstriker/Controller-Bagbuddy" }
 ```
 
+完整可运行示例见 [`examples/rust_sdk_demo.rs`](examples/rust_sdk_demo.rs)（直接运行 `cargo run --example rust_sdk_demo`）：
+
 ```rust
-use controller_bagbuddy::{BagbuddyCallbacks, BagbuddyEngine, Layout, Region, StepOutcome};
+use controller_bagbuddy::{BagbuddyCallbacks, BagbuddyEngine, StepOutcome};
 use std::sync::Arc;
 
 struct MyHooks;
@@ -85,13 +48,9 @@ fn main() -> Result<(), String> {
     // 从配置目录加载，或使用 BagbuddyEngine::from_json(json_str) 纯内存初始化
     let mut engine = BagbuddyEngine::new(".");
     engine.set_callbacks(Some(Arc::new(MyHooks)));
-
-    // 查询或修改布局/大区/跨区链接
-    let _ = engine.switch_layout(0);
     engine.set_image_size(Some((1920, 1080)));
     engine.set_cross_region(true);
 
-    // 计算当前格屏幕坐标并向右步进一格（mouse_on 为 false 时仅计算不移动真实鼠标）
     if let Some((x, y)) = engine.current_screen_point() {
         println!("当前落点: ({x}, {y})");
     }
@@ -103,7 +62,6 @@ fn main() -> Result<(), String> {
         StepOutcome::Empty => println!("当前大区无格子"),
     }
 
-    // 导出或保存配置
     let json = engine.export_json()?;
     println!("导出字节数: {}", json.len());
     Ok(())
@@ -112,25 +70,26 @@ fn main() -> Result<(), String> {
 
 常用方法：`new`、`from_json`、`export_json`、`load_profile`、`save_profile`、`list_profiles`、`layouts`、`current_layout`、`switch_layout`、`add_layout`、`regions`、`current_region`、`select_region`、`add_region`、`link_regions`、`clear_region_links`、`set_cross_region`、`set_global_lock`、`set_image_size`、`current_screen_point`、`step`、`move_to_current`、`set_mouse_active`、`set_overlay`、`detect_layout_once`、`start_workers`、`stop_workers`、`poll_events`、`set_language`、`set_hotkey`。
 
-### 方式二：C ABI / FFI 动态库（C / C++ / C# / Python / Node）
+### 集成方式二：超轻量 C ABI 动态库（C / C++ / C# / Python / Node）
 
-Release 构建会自动生成原生动态库 `controller_bagbuddy.dll` 与配套 C/C++ 头文件 `include/bagbuddy.h`。所有导出函数均内置空指针防护与 `catch_unwind` 异常隔离：
+执行 `cargo build --release --lib`（或直接下载 Release 中的 `Controller-Bagbuddy-SDK-<tag>-win64.zip`）即可获得零 GUI 超小体积 `controller_bagbuddy.dll` 与配套头文件 [`include/bagbuddy.h`](include/bagbuddy.h)。所有 22 个导出函数均内置空指针防护与 `catch_unwind` 异常隔离：
 
 - 生命周期：`bagbuddy_create`、`bagbuddy_create_from_json`、`bagbuddy_destroy`、`bagbuddy_version`
 - 配置读写：`bagbuddy_load_profile`、`bagbuddy_save_profile`、`bagbuddy_export_json`、`bagbuddy_free_string`
 - 布局与大区：`bagbuddy_layout_count`、`bagbuddy_current_layout`、`bagbuddy_switch_layout`、`bagbuddy_region_count`、`bagbuddy_current_region`、`bagbuddy_select_region`
 - 导航与控制：`bagbuddy_set_image_size`、`bagbuddy_set_cross_region`、`bagbuddy_set_mouse_active`、`bagbuddy_set_overlay`、`bagbuddy_step`、`bagbuddy_move_to_current`、`bagbuddy_get_current_point`、`bagbuddy_detect_layout`
 
-C 调用示例：
+完整 C 语言调用示例见 [`examples/c_ffi_demo.c`](examples/c_ffi_demo.c)：
 
 ```c
 #include "bagbuddy.h"
 #include <stdio.h>
 
 int main(void) {
-    BagbuddyHandle *h = bagbuddy_create(".");
+    BagbuddyHandle *h = bagbuddy_create_from_json(json_text);
     if (!h) return 1;
 
+    bagbuddy_set_image_size(h, 1920, 1080);
     BagbuddyPoint pt = bagbuddy_get_current_point(h);
     printf("version=%s point=(%d,%d) valid=%u\n", bagbuddy_version(), pt.x, pt.y, pt.valid);
 
@@ -138,10 +97,10 @@ int main(void) {
     printf("status=%d region=%zu cell=%zu screen=(%d,%d)\n",
            step.status, step.region_idx, step.cell_index, step.screen_x, step.screen_y);
 
-    char *json = bagbuddy_export_json(h);
-    if (json) {
-        puts(json);
-        bagbuddy_free_string(json);
+    char *exported = bagbuddy_export_json(h);
+    if (exported) {
+        puts(exported);
+        bagbuddy_free_string(exported);
     }
 
     bagbuddy_destroy(h);
@@ -149,25 +108,14 @@ int main(void) {
 }
 ```
 
-Python `ctypes` 快速胶水示例：
+其他语言胶水参考：
+- **C# (P/Invoke)**：`[DllImport("controller_bagbuddy.dll", CallingConvention = CallingConvention.Cdecl)]` 对应声明 `bagbuddy_create_from_json` / `bagbuddy_step` / `bagbuddy_destroy`。
+- **Python (`ctypes`)**：`lib = ctypes.CDLL("./controller_bagbuddy.dll")` 绑定参数与返回类型后直接调用，无需启动子进程。
+- **Node.js (`koffi` / `ffi-napi`)**：加载 `controller_bagbuddy.dll` 并映射 `BagbuddyPoint` / `BagbuddyStepResult` 结构体。
 
-```python
-import ctypes
+### 集成方式三：JSON-RPC 标准输入输出桥接与无头 CLI
 
-lib = ctypes.CDLL("./controller_bagbuddy.dll")
-lib.bagbuddy_create.argtypes = [ctypes.c_char_p]
-lib.bagbuddy_create.restype = ctypes.c_void_p
-lib.bagbuddy_destroy.argtypes = [ctypes.c_void_p]
-lib.bagbuddy_version.restype = ctypes.c_char_p
-
-h = lib.bagbuddy_create(b".")
-print("Bagbuddy DLL:", lib.bagbuddy_version().decode())
-lib.bagbuddy_destroy(h)
-```
-
-### 方式三：CLI 与 JSON-RPC 标准输入输出桥接
-
-`Controller-Bagbuddy.exe` 原生支持无头命令行参数，任何支持子进程管道的语言（Python / Node.js / Electron / C# / AutoHotkey 等）都可通过 `--json-rpc` 直接驱动：
+无论使用无头编译的 CLI 还是 Demo 发行版 `Controller-Bagbuddy.exe`，都原生支持通过命令行参数与标准输入输出直接胶水接入（Python / Node.js / Electron / C# / AutoHotkey 等）：
 
 ```bat
 Controller-Bagbuddy.exe --version
@@ -204,7 +152,49 @@ Controller-Bagbuddy.exe --headless --mouse --overlay
 {"cmd":"step","id":6,"ok":true,"outcome":"moved","point":{"valid":true,"x":100,"y":64},"region_idx":0,"cell_index":1,"switched_region":false}
 ```
 
-## 使用说明
+## 交互式 Demo / 配置绘制工具（`Controller-Bagbuddy.exe`）
+
+`Controller-Bagbuddy.exe`（由可选特性 `--features demo-gui` 编译）是本 SDK 的官方交互式可视化 Demo 与配置 authoring 工具：
+
+- **直观演示 SDK 全部核心能力**：拖拽划分大区、设置行列与原点、双向链接跨区、特征点识色、热键闭环移鼠与 Win32 点击穿透辅助线。
+- **配置制作与导出工作流**：在 Demo 中加载游戏截图 → 框选大区并微调 → 标定特征点 → 点 **保存 / 复制JSON / 导出** 得到标准 `configs/<name>.json` → 直接交给宿主软件通过 Rust SDK、`controller_bagbuddy.dll` 或 `--json-rpc` 加载执行。
+- **纯 Rust 零外部运行时**：不依赖 Python / Tkinter / Pillow / PyInstaller；程序只动光标，不读物品、不注入游戏。
+
+### 核心特性一览
+
+- [x] **默认零 GUI 超轻量 SDK**：默认构建仅依赖 `serde`、`serde_json`、`windows-sys`，无图像编解码与 GUI 负担
+- [x] **三大集成接口**：Rust Crate SDK / C ABI DLL（`controller_bagbuddy.dll` + `include/bagbuddy.h`）/ CLI JSON-RPC 桥接
+- [x] **可视化 Demo 编辑器（`--features demo-gui`）**：打开截图或从剪贴板粘贴，拖拽划分大区
+- [x] 按列、行自动算格子；落点可选格子中心或左上角
+- [x] 多套界面（背包 / 仓库 / 商店），各自分辨率和切换热键
+- [x] 大区按中心位置双向链接，走到边缘可以跨区
+- [x] 特征点识色，屏幕上的界面变了就自动切布局
+- [x] 热键移鼠：短距离多步 `SendInput` 滑动，最后 `SetCursorPos` 校正落点
+- [x] 原生 Win32 全屏辅助线，当前区绿色、其它区白色，点击穿透
+- [x] 多份配置，不同游戏分开存；100% 兼容旧版 `configs/*.json`、`active_config.json`、`ui_lang.json` 及旧 `layouts.json` 自动迁移
+- [x] 中英文界面切换；语言保存在 `ui_lang.json`（默认中文）
+
+## 环境要求与快速上手
+
+### 环境要求
+
+- **直接使用 SDK DLL / Demo EXE**：Windows 10/11（无需安装任何运行时）。Demo GUI 模式下如需全局热键和游戏窗口移鼠，会自动弹出 UAC 申请管理员权限（命令行或 `--no-admin` 可跳过提权）。
+- **源码编译**：[Rust](https://www.rust-lang.org/) 1.80+（stable 工具链）；也可以直接下载 GitHub Releases / Actions 产物。
+- 非 Windows 平台可编译并使用无头 SDK 进行网格计算与配置编辑（也可编译 `demo-gui`），全局热键与系统移鼠为 Windows 专属。
+
+### Demo 快速开始（制作配置与体验功能）
+
+1. 打开 [Releases](https://github.com/giantstriker/Controller-Bagbuddy/releases) 或仓库的 **Actions → CI & Release**，按需下载：
+   - 接入外部软件：下载 `Controller-Bagbuddy-SDK-<tag>-win64.zip`（含 `controller_bagbuddy.dll`、`include/bagbuddy.h`、`examples/c_ffi_demo.c`）。
+   - 可视化演示与画配置：下载 `Controller-Bagbuddy-Demo-<tag>-win64.zip`，解压出 `Controller-Bagbuddy.exe`。
+2. 运行 `Controller-Bagbuddy.exe`，通过 UAC（全局热键需要管理员权限）。
+3. **打开截图** 或 **粘贴截图**。尽量截整屏，和游戏分辨率一致。
+4. 在画布空白处拖出一个大区，填 **列**、**行**。
+5. 底栏把分辨率设成游戏分辨率，或点 **用截图尺寸**。
+6. 底栏点 **激活** 旁边的按键块，按下一个不跟游戏冲突的键。方向键默认已是 ←→↑↓。
+7. 点底栏 **激活**（或按刚绑的键），再用方向键测试鼠标滑移；满意后点 **保存** 或 **导出**，把生成的 JSON 交给你的宿主软件使用。
+
+## Demo 使用说明
 
 ### 划格子
 
@@ -294,7 +284,7 @@ Controller-Bagbuddy.exe --headless --mouse --overlay
 
 辅助线是由原生 Win32 分层窗口绘制的全屏置顶格子线：当前区 `#00e676`，其它区白色。Windows 下原生点击穿透，不会挡住游戏操作。
 
-## 界面说明
+## Demo 界面说明
 
 ### 左侧
 
@@ -420,54 +410,59 @@ Controller-Bagbuddy.exe --headless --mouse --overlay
 ### 本地 Cargo 命令
 
 ```bash
-# 运行桌面 GUI（Release 优化版）
-cargo run --release
-
-# 编译 Release 产物（同时生成 EXE 与 C ABI DLL）
-cargo build --release
-# 产物位置：
-#   target/release/Controller-Bagbuddy.exe
-#   target/release/controller_bagbuddy.dll
-
-# 运行完整单元与集成测试（包含 SDK / FFI / JSON-RPC）
+# 1. 默认零 GUI 超轻量 SDK：测试、静态检查、运行示例与构建 C ABI DLL
 cargo test
+cargo clippy --all-targets -- -D warnings
+cargo run --example rust_sdk_demo
+cargo build --release --lib
+# 无头 SDK DLL 产物：target/release/controller_bagbuddy.dll
 
-# 验证零 GUI 极简无头 SDK 编译与测试
-cargo test --no-default-features
+# 2. 交互式可视化 Demo GUI（按需开启 --features demo-gui，也兼容 --features gui）
+cargo run --release --features demo-gui
+cargo build --release --features demo-gui --bin Controller-Bagbuddy
+# Demo EXE 产物：target/release/Controller-Bagbuddy.exe
+
+# 验证 Demo GUI 特性下的测试与静态检查
+cargo test --features demo-gui
+cargo clippy --features demo-gui --all-targets -- -D warnings
 ```
 
-### GitHub Actions 云端自动构建
+### GitHub Actions 云端双产物自动构建
 
-仓库已内置 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)，在 `windows-latest` 上自动完成全量构建与测试，**普通用户无需配置 Rust 本地编译环境或保留本地编译缓存**：
+仓库已内置 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)，在 `windows-latest` 上分别校验与构建 **SDK** 与 **Demo**：
 
-- 每次推送到 `main`、发起 PR 或手动触发 `workflow_dispatch`，自动运行 `cargo test`、`cargo test --no-default-features`、`cargo build --release` 与 CLI 冒烟测试，并上传包含 `Controller-Bagbuddy.exe`、`controller_bagbuddy.dll` 与 `include/bagbuddy.h` 的构建产物。
-- 推送 `v*` 标签（如 `v2.0.0`）时，自动打包 `Controller-Bagbuddy-<tag>-win64.zip` 并发布到 GitHub Releases。
+- 每次推送到 `main`、发起 PR 或手动触发 `workflow_dispatch`，自动运行默认 SDK 与 `--features demo-gui` 双轨 `clippy`、`cargo test` 与 `rust_sdk_demo` 示例，分别上传：
+  - `Controller-Bagbuddy-SDK-win64`（零 GUI `controller_bagbuddy.dll`、`controller_bagbuddy.dll.lib`、`include/bagbuddy.h`、`examples/c_ffi_demo.c`、`README.md`）
+  - `Controller-Bagbuddy-Demo-win64`（`Controller-Bagbuddy.exe`、`configs/`、`active_config.json`）
+- 推送 `v*` 标签（如 `v2.1.0`）时，自动打包并发布双压缩包 `Controller-Bagbuddy-SDK-<tag>-win64.zip` 与 `Controller-Bagbuddy-Demo-<tag>-win64.zip` 到 GitHub Releases。
 
 ## 目录结构
 
 | 路径 | 作用 |
 |------|------|
-| `Cargo.toml` / `build.rs` / `app.manifest` | Rust 工程配置、Release 体积优化、Windows 图标与清单嵌入 |
-| `src/main.rs` | 可执行文件入口（CLI 参数分发、UAC 提权与 GUI 启动） |
-| `src/lib.rs` | 库入口与核心 SDK 类型重导出 |
+| `Cargo.toml` / `build.rs` / `app.manifest` | SDK-first 工程配置（`default = []`，可选 `demo-gui`）、Release 体积优化、Windows 图标与清单 |
+| `src/lib.rs` | SDK 库入口与核心类型重导出 |
 | `src/api.rs` | 零 GUI 可嵌入 Rust SDK（`BagbuddyEngine` / `BagbuddyCallbacks`） |
 | `src/ffi.rs` | C ABI / FFI 动态库导出（22 个空指针与 panic 安全函数） |
 | `src/cli.rs` | 无头 CLI 与逐行 JSON-RPC 标准输入输出桥接 |
+| `src/main.rs` | 可执行文件入口（CLI 参数分发；启用 `demo-gui` 时启动可视化 Demo） |
 | `src/model.rs` / `src/config.rs` / `src/keys.rs` / `src/i18n.rs` | 网格模型、配置持久化、热键归一化与双语文案 |
-| `src/platform/` / `src/overlay.rs` / `src/workers.rs` | 原生 Win32 移鼠/取色、点击穿透辅助线与后台轮询线程 |
-| `src/app.rs` / `src/ui/` | `egui`/`eframe` 桌面编辑器（仅在 `gui` 特性启用时编译） |
+| `src/platform/` / `src/overlay.rs` / `src/workers.rs` | 原生 Win32 移鼠/取色、点击穿透辅助线与后台轮询线程（剪贴板/图像解码仅在 `demo-gui` 编译） |
+| `src/app.rs` / `src/ui/` | 可选交互式 Demo 编辑器（仅在 `demo-gui` / `gui` 特性启用时编译） |
 | `include/bagbuddy.h` | C / C++ 外部集成头文件 |
-| `tests/core_tests.rs` | 核心模型、配置迁移、SDK、C ABI FFI 与 JSON-RPC 集成测试 |
-| `.github/workflows/ci.yml` | GitHub Actions 自动测试、产物上传与标签发布流水线 |
-| `backpack_tool.ico` / `bagbuddy-icon-*.png` | EXE 图标与文档标志 |
+| `examples/rust_sdk_demo.rs` | 可运行的零 GUI Rust SDK 集成示例 |
+| `examples/c_ffi_demo.c` | C ABI DLL 集成调用示例 |
+| `tests/core_tests.rs` / `tests/guardrail_tests.rs` | 核心模型、配置迁移、SDK、C ABI FFI、JSON-RPC 与边界防回归测试 |
+| `.github/workflows/ci.yml` | GitHub Actions 双轨校验与 SDK / Demo 双包发布流水线 |
+| `backpack_tool.ico` / `bagbuddy-icon-*.png` | Demo EXE 图标与文档标志 |
 | `configs/default.json` / `configs/2.json` / `active_config.json` | 样例配置与当前激活配置名 |
-| `ui_lang.json` | 界面语言（`zh` / `en`），默认中文；生成在 EXE 同级目录 |
+| `ui_lang.json` | Demo 界面语言（`zh` / `en`），默认中文；生成在 EXE 同级目录 |
 | `README.md` / `README.zh-CN.md` | 项目中英文双语说明文档 |
 
 ## 常见问题
 
-**点了 UAC 取消，窗口闪一下没了。**  
-桌面模式全局热键需要管理员权限。重新打开并允许提权即可；若仅需无头计算或编辑，命令行可传入 `--no-admin` 或使用 `--json-rpc --no-admin`。
+**点了 UAC 取消，Demo 窗口闪一下没了。**  
+桌面模式全局热键需要管理员权限。重新打开并允许提权即可；若仅需无头计算或通过管道集成，命令行传入 `--no-admin` 或使用 `--json-rpc --no-admin`。
 
 **热键没反应。**  
 确认是提权后的那个进程。底栏如果停在「按键…」，先 `Esc` 退出录键。修饰键本身不能当热键。和游戏用了同一个键就改绑，比如小键盘或 `F10`。
@@ -487,8 +482,13 @@ Windows 下原生分层窗口辅助线是点击穿透的。不想看就取消 **
 **框拖不动，方向键微调也没反应。**  
 全局锁定或这一区的 **锁定** 开着。激活移鼠时会自动打开全局锁定，关掉激活之后锁还在，需要再点左侧 **全局锁定** 取消。
 
-**如何在其他语言（Python / C# / Node.js / C++）里集成？**  
-推荐两条路：脚本/Electron 应用直接启动 `Controller-Bagbuddy.exe --json-rpc --no-admin` 通过标准输入输出发 JSON 命令；高性能原生或桌面客户端直接加载 `controller_bagbuddy.dll`（参考 `include/bagbuddy.h`）。
+**如何在其他语言（Rust / C / C++ / C# / Python / Node.js）里集成？**  
+- Rust 项目直接依赖 `controller-bagbuddy`（默认零 GUI 极简依赖）。
+- C / C++ / C# / Python / Node.js 高性能内嵌直接加载 `controller_bagbuddy.dll`（配 `include/bagbuddy.h` 与 `examples/c_ffi_demo.c`）。
+- 轻量脚本 / Electron 应用可直接启动 `Controller-Bagbuddy.exe --json-rpc --no-admin` 通过 stdin/stdout 交互。
+
+**直接 `cargo run` 提示未启用 `demo-gui`？**  
+仓库已切换为 **SDK-first**，默认特性为空以保证极小依赖体积。启动可视化 Demo 请运行 `cargo run --release --features demo-gui`，或在无头模式下使用 `--json-rpc` / `--headless` / `--dump-json`。
 
 **换了一版，配置找不着。**  
 看程序所在目录的 `configs/` 和 `active_config.json`，不是看仓库里的样例。只有配置目录是空的，才会自动迁入旧的 `layouts.json`。
@@ -504,61 +504,28 @@ Windows 下原生分层窗口辅助线是点击穿透的。不想看就取消 **
 
 <img src="bagbuddy-icon-256.png" alt="Controller Bagbuddy" width="128">
 
-Map inventory cells from a screenshot, then glide the cursor onto them with hotkeys. **100% native Rust rewrite** (zero Python / Pillow / PyInstaller), shipping as a standalone Windows desktop app, an embeddable zero-GUI Rust SDK, a C ABI DLL, and a CLI JSON-RPC bridge.
+**Ultra-lightweight inventory/grid navigation SDK** (zero-GUI by default, 100% pure Rust) built for host software that needs grid math, cross-region stepping, color-probe layout detection, and smooth Win32 cursor gliding. The release executable (`Controller-Bagbuddy.exe`, compiled with `--features demo-gui`) serves as the **Interactive Visual Demo & Config Authoring Tool** for drawing regions, picking color probes, testing glides, and exporting standard `configs/*.json` profiles for your host application.
 
-## Overview
+## SDK Positioning & 3 Integration Paths
 
-Screenshot a bag, stash, or shop grid, draw the regions, and set columns and rows. After you activate, arrow hotkeys slide the mouse onto the next cell so you can aim. The app does not click for you.
+Controller Bagbuddy is **SDK-first**: with `default = []`, compiling the crate pulls **only `serde`, `serde_json`, and `windows-sys` (on Windows)**—zero `egui`/`eframe`/`rfd`, zero image codecs, and zero clipboard bloat.
 
-Screen position is `image pixel × (target resolution / image size)`, with the screenshot’s top-left treated as the screen’s top-left. Fullscreen or borderless, with the screenshot taken at the same resolution as the game, is the case that lands correctly. The program only moves the cursor. It does not read items or inject into the game.
+1. **Rust Crate SDK (Zero-GUI by Default)**: Depend directly on `controller-bagbuddy` and embed `BagbuddyEngine` + `BagbuddyCallbacks`.
+2. **Ultra-Tiny C ABI DLL (`controller_bagbuddy.dll` + `include/bagbuddy.h`)**: 22 null-safe, `catch_unwind`-guarded `extern "C"` functions for C, C++, C#, Python (`ctypes`), Node.js (`koffi`/`ffi-napi`), etc.
+3. **JSON-RPC Stdio Bridge (`--json-rpc`) & Headless CLI (`--headless` / `--dump-json`)**: Drive the engine over newline-delimited JSON stdin/stdout from any language or Electron/script host.
 
-Key highlights of the **100% pure Rust** architecture:
+> **Dual Release Packages**:
+> - **`Controller-Bagbuddy-SDK-<tag>-win64.zip`**: Headless zero-GUI `controller_bagbuddy.dll` (+ `.dll.lib` import library), `include/bagbuddy.h`, `examples/c_ffi_demo.c`, and `README.md`.
+> - **`Controller-Bagbuddy-Demo-<tag>-win64.zip`**: Interactive Visual Demo `Controller-Bagbuddy.exe` (`--features demo-gui`) with sample `configs/` and `active_config.json`.
 
-- **Zero runtime dependencies**: No Python, Tkinter, Pillow, or PyInstaller—just a single native Windows executable.
-- **Aggressive binary size optimization**: Release profile uses `opt-level = "z"`, `lto = true`, `codegen-units = 1`, `panic = "abort"`, and `strip = true`. GUI crates (`egui`, `eframe`, `rfd`) are gated behind the optional `gui` feature so headless SDK users pull zero GUI dependencies.
-- **Native Win32 click-through overlay**: Hardware-lightweight layered Win32 GDI grid overlay that stays topmost and click-through.
-- **Full backward compatibility**: Seamlessly reads and writes existing `configs/*.json`, `active_config.json`, `ui_lang.json`, and migrates legacy root `layouts.json` / `hotkeys.json`.
-- **Three integration interfaces**: Embed directly via the **Rust Crate SDK**, link via the **C ABI DLL (`controller_bagbuddy.dll` + `include/bagbuddy.h`)**, or drive over stdio via **`--json-rpc`**.
-
-## Features
-
-- [x] Open a screenshot or paste one, then drag out regions
-- [x] Cell size from columns and rows; aim at cell center or top-left
-- [x] Several layouts (bag / stash / shop), each with its own resolution and switch key
-- [x] Bidirectional links between regions, chosen from their centers, so a step off the edge can cross
-- [x] Color probes that switch layout when the live UI matches
-- [x] Hotkey mouse glide: short multi-step `SendInput` slide followed by `SetCursorPos` landing
-- [x] Native Win32 full-screen grid overlay, green for the active region, white for the others, click-through
-- [x] Named profiles so each game keeps its own file
-- [x] Chinese / English UI toggle; language saved in `ui_lang.json` (default Chinese)
-- [x] Three embedding modes: Rust Crate SDK / C ABI DLL / CLI JSON-RPC stdio bridge
-
-## Requirements
-
-- **Prebuilt EXE / DLL**: Windows 10/11 (no extra runtime needed). Desktop GUI mode prompts for UAC elevation so global hotkeys work over elevated games; CLI / `--no-admin` runs without elevation.
-- **From source**: [Rust](https://www.rust-lang.org/) 1.80+ (stable toolchain). You can also grab fresh artifacts from GitHub Actions without keeping any local Cargo cache.
-- On non-Windows platforms, the editor and headless SDK build and run for grid math/config editing, while global hotkeys and Win32 cursor motion are Windows-only.
-
-## Quick start
-
-1. Open [Releases](https://github.com/giantstriker/Controller-Bagbuddy/releases) (or **Actions → CI & Release**), download the latest Windows package, and extract `Controller-Bagbuddy.exe` (the package also includes `controller_bagbuddy.dll` and `include/bagbuddy.h`).
-2. Run the EXE and accept UAC (admin is required for global hotkeys).
-3. **Open screenshot** or **Paste screenshot**. A full-screen capture at the game’s resolution is the one to use.
-4. Drag a region on the empty canvas and set **columns** and **rows**.
-5. Set the bottom-bar resolution to the game, or click **Use screenshot size**.
-6. Click the key chip next to **Activate** and press a key that does not fight the game. The arrow keys are already bound to cell steps.
-7. Press **Activate**, then use the arrow hotkeys to glide onto cells.
-
-## Integrating into External Software (SDK / C ABI / JSON-RPC)
-
-### 1. Rust Crate SDK (Headless, Zero GUI Dependencies)
-
-Disable default features in `Cargo.toml` to pull only the ultra-tiny headless core (`BagbuddyEngine` and `BagbuddyCallbacks`):
+### 1. Rust Crate SDK (Zero-GUI by Default)
 
 ```toml
 [dependencies]
-controller-bagbuddy = { git = "https://github.com/giantstriker/Controller-Bagbuddy", default-features = false }
+controller-bagbuddy = { git = "https://github.com/giantstriker/Controller-Bagbuddy" }
 ```
+
+See the full runnable example in [`examples/rust_sdk_demo.rs`](examples/rust_sdk_demo.rs) (`cargo run --example rust_sdk_demo`):
 
 ```rust
 use controller_bagbuddy::{BagbuddyCallbacks, BagbuddyEngine, StepOutcome};
@@ -585,9 +552,9 @@ fn main() -> Result<(), String> {
 }
 ```
 
-### 2. C ABI / FFI (`controller_bagbuddy.dll` + `include/bagbuddy.h`)
+### 2. Ultra-Tiny C ABI DLL (`controller_bagbuddy.dll` + `include/bagbuddy.h`)
 
-Every release build emits `controller_bagbuddy.dll` alongside `include/bagbuddy.h`, usable from C, C++, C#, Python (`ctypes`), Node.js (`koffi` / `ffi-napi`), etc. All 22 exported `extern "C"` functions are null-pointer safe and `catch_unwind`-guarded:
+Build locally via `cargo build --release --lib` or download `Controller-Bagbuddy-SDK-<tag>-win64.zip`. See [`examples/c_ffi_demo.c`](examples/c_ffi_demo.c) for a complete standalone C caller:
 
 - Lifecycle: `bagbuddy_create`, `bagbuddy_create_from_json`, `bagbuddy_destroy`, `bagbuddy_version`
 - Profiles & JSON: `bagbuddy_load_profile`, `bagbuddy_save_profile`, `bagbuddy_export_json`, `bagbuddy_free_string`
@@ -599,8 +566,9 @@ Every release build emits `controller_bagbuddy.dll` alongside `include/bagbuddy.
 #include <stdio.h>
 
 int main(void) {
-    BagbuddyHandle *h = bagbuddy_create(".");
+    BagbuddyHandle *h = bagbuddy_create_from_json(json_text);
     if (!h) return 1;
+    bagbuddy_set_image_size(h, 1920, 1080);
     BagbuddyStepResult r = bagbuddy_step(h, 1, 0);
     printf("status=%d region=%zu cell=%zu screen=(%d,%d)\n",
            r.status, r.region_idx, r.cell_index, r.screen_x, r.screen_y);
@@ -611,9 +579,11 @@ int main(void) {
 }
 ```
 
-### 3. CLI / JSON-RPC Stdio Mode
+Glue notes: use `[DllImport("controller_bagbuddy.dll")]` in C#, `ctypes.CDLL("./controller_bagbuddy.dll")` in Python, or `koffi`/`ffi-napi` in Node.js.
 
-Drive `Controller-Bagbuddy.exe` from any scripting language or host app over newline-delimited JSON on stdin/stdout:
+### 3. CLI / JSON-RPC Stdio Bridge
+
+Drive the headless binary or `Controller-Bagbuddy.exe` over line-delimited JSON on stdin/stdout:
 
 ```bat
 Controller-Bagbuddy.exe --version
@@ -622,131 +592,72 @@ Controller-Bagbuddy.exe --json-rpc --no-admin --app-dir .
 Controller-Bagbuddy.exe --headless --mouse --overlay
 ```
 
-Supported JSON-RPC commands (optional `"id"` is echoed back in every response): `status`, `load_profile`, `save_profile`, `list_profiles`, `switch_layout`, `select_region`, `step`, `move_to_current`, `get_point`, `set_mouse`, `set_overlay`, `set_cross_region`, `set_image_size`, `detect_layout`, `export_json`, `quit`.
+Supported JSON-RPC commands (optional `"id"` is echoed back): `status`, `load_profile`, `save_profile`, `list_profiles`, `switch_layout`, `select_region`, `step`, `move_to_current`, `get_point`, `set_mouse`, `set_overlay`, `set_cross_region`, `set_image_size`, `detect_layout`, `export_json`, `quit`.
 
-## Usage
+## Interactive Visual Demo & Config Authoring Tool
 
-### Drawing the grid
+Built with `--features demo-gui`, `Controller-Bagbuddy.exe` demonstrates every engine capability interactively and serves as the visual authoring tool to produce `configs/*.json` for host software:
 
-1. **Open screenshot** loads a file. **Paste screenshot** reads the clipboard. A new image replaces the previous one.
-2. Drag on empty canvas to create a region, or click **Add region**. Drag inside a region to move it; drag a corner to resize.
-3. Nudges apply only while mouse mode is off and the region is unlocked:
-   - `Ctrl` + Left / Up: pull the right or bottom edge in by 1 px; `Ctrl` + Right / Down: push it out by 1 px
-   - Add `Shift`: 10 px
-   - `[` `]`: shrink or grow all four sides by 2 px
-   - `{` `}`: 10 px
-4. Changing **columns** / **rows** refills cell width and height as `region size ÷ count`.
-5. **Cell center** (default) aims at the middle of the cell. **Top-left** aims at the cell’s top-left corner. A miss of about half a cell is usually this setting.
-6. If you already know the cell size in pixels, fill width and height and click **Rebuild region from cell size**. The box grows from its top-left by `width × columns` and `height × rows`.
+- Open or paste a screenshot, drag regions, set columns/rows and cell origin (`center` / `topleft`)
+- Manage multiple layouts (bag / stash / shop), each with its own target resolution and switch key
+- Link regions bidirectionally by center geometry for cross-region stepping
+- Pick color probes for automatic layout detection
+- Test multi-step `SendInput` + `SetCursorPos` cursor glides and the native Win32 click-through grid overlay
+- Switch UI language (Chinese / English, persisted in `ui_lang.json`), save/export profiles compatible with all legacy `configs/*.json` and `layouts.json`
 
-Runtime mapping:
+Screen coordinate mapping:
 
 ```text
 screen x = image x × (target width / image width)
 screen y = image y × (target height / image height)
 ```
 
-Each layout stores its own target size. If the game window is not at the screen origin, capture the whole screen rather than the window alone, or the cursor will be offset.
-
-### Layouts
-
-Split bag, stash, and shop into separate layouts. Resolution and color probes belong to that layout.
-
-- **Add layout** / **Copy** / **Delete**. One layout must remain. Copy keeps regions and probes; the switch key starts empty.
-- Click a row to select it. Right-click → **Rename layout**.
-- The key chip on the row is the dedicated “switch to this layout” key. Click it, then press a key. `Esc` or right-click cancels. `Backspace` / `Delete` clears it.
-- Bottom-bar **Previous layout** / **Next layout** cycle the list.
-
-### Cross-region links
-
-One layout can hold several grids (main bag, hotbar, a side panel).
-
-1. Right-click a region → **Link region…** and pick another. You need at least two regions.
-2. The axis comes from the two **centers**: the larger of horizontal and vertical distance becomes left/right or up/down, and the link is written both ways. An existing link on that side is replaced.
-3. Creating a link turns **Cross-region move** on.
-4. The region list shows marks such as `←1` `→2`. The number is the other region’s 1-based index.
-5. **Clear links** drops this region’s four sides and the reverse links that pointed back at it.
-
-At the edge of a region:
-
-| Cross-region move | Link on that side | Result |
-|-------------------|-------------------|--------|
-| On | Yes | Enter the neighbor, on the same row or column, at the edge cell |
-| On | No | Stay on the edge. No wrap |
-| Off | — | Wrap inside this region only |
-
-### Color probes
-
-Probes answer “which layout is on screen?” and switch automatically. Sampling starts with the process; you do not have to activate mouse mode first.
-
-1. Load a screenshot that matches the live UI.
-2. Click **色** on that layout’s row (the button turns green once probes exist).
-3. **Start picking**, then click stable pixels on the canvas: a title bar, a fixed icon, a background that does not change with the item. `Esc` or the button again stops picking.
-4. Tolerance defaults to ±15. 12–18 is the range the dialog suggests. **Save & enable** writes the current tolerance onto every probe of this layout and saves immediately.
-5. Right-click **色** to clear the probes and turn detection off for that layout.
-
-Each probe stores image `(x, y)` and RGB. About every 0.4s the app maps those points through the layout’s resolution and samples the screen (`GetPixel`). **All** probes must fall inside tolerance. If several layouts match, the current one stays. After a real switch there is about a 1 second cooldown. An empty `feature_points` list means off.
-
-### Mouse glide
-
-1. Click a bottom-bar chip, then press the key. `Esc` / right-click cancels. `Backspace` / `Delete` clears. Shift, Ctrl, and Alt alone are ignored.
-2. **Activate** starts unbound. Arrows move one cell. `PageUp` / `PageDown` select the previous / next region.
-3. Click **Activate**, or press its hotkey.
-   - Activation turns **global lock** on so the boxes are not dragged by accident. Turning activation off does not clear the lock; uncheck **Global lock** on the left before editing.
-   - If **Draw layout borders** is checked, the full-screen overlay appears, and it hides again when you deactivate.
-4. Cell hotkeys move the cursor only while activated. Holding a key repeats.
-5. Motion is a series of relative `SendInput` moves (about 8 steps when close, about 26 when far), then `SetCursorPos`. While mouse mode is on, process priority is raised and restored on deactivate.
-
-## Configuration
-
-One file per profile: `configs/<name>.json`. The active profile is stored in `active_config.json` (`{ "active": "2" }`), and UI language is stored in `ui_lang.json` (`{ "lang": "zh" }` or `{ "lang": "en" }`). Legacy `layouts.json` / `hotkeys.json` in the app directory are migrated automatically when `configs/` has no JSON files yet. All fields remain 100% compatible with previous versions.
+The program only moves the cursor—it never reads game memory or injects into games.
 
 ## Build & Test
 
 ```bash
-# Run desktop GUI (release optimized)
-cargo run --release
+# Default zero-GUI SDK: lint, test, run example, build ultra-tiny DLL
+cargo clippy --all-targets -- -D warnings
+cargo test --verbose
+cargo run --example rust_sdk_demo
+cargo build --release --lib
 
-# Build release EXE + C ABI DLL
-cargo build --release
-
-# Run full test suite (models, configs, SDK, C ABI FFI, JSON-RPC)
-cargo test
-
-# Verify zero-GUI headless SDK build & tests
-cargo test --no-default-features
+# Interactive Visual Demo GUI (--features demo-gui; alias: --features gui)
+cargo run --release --features demo-gui
+cargo build --release --features demo-gui --bin Controller-Bagbuddy
+cargo clippy --features demo-gui --all-targets -- -D warnings
+cargo test --features demo-gui --verbose
 ```
 
-GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) automatically runs all tests, compiles both `Controller-Bagbuddy.exe` and `controller_bagbuddy.dll` + `include/bagbuddy.h` on `windows-latest`, uploads artifacts on every push/PR/manual dispatch, and packages a release zip on `v*` tags.
+GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) lints and tests both the zero-GUI SDK and `--features demo-gui` on `windows-latest`, uploads separate `Controller-Bagbuddy-SDK-win64` and `Controller-Bagbuddy-Demo-win64` artifacts on every push/PR, and publishes both `Controller-Bagbuddy-SDK-<tag>-win64.zip` and `Controller-Bagbuddy-Demo-<tag>-win64.zip` on `v*` tags.
 
 ## Repository layout
 
 | Path | Role |
 |------|------|
-| `Cargo.toml` / `build.rs` / `app.manifest` | Crate manifest, size-optimized release profile, Windows icon & manifest |
-| `src/main.rs` / `src/lib.rs` | Binary entry point (CLI + GUI) and library root re-exports |
-| `src/api.rs` / `src/ffi.rs` / `src/cli.rs` | Headless Rust SDK, C ABI DLL exports, and CLI / JSON-RPC bridge |
+| `Cargo.toml` / `build.rs` / `app.manifest` | SDK-first manifest (`default = []`, optional `demo-gui`), size-optimized release profile, Windows icon & manifest |
+| `src/lib.rs` / `src/api.rs` / `src/ffi.rs` / `src/cli.rs` | Zero-GUI Rust SDK, 22-function C ABI DLL exports, and CLI / JSON-RPC bridge |
+| `src/main.rs` | Binary entry point (headless CLI by default; visual Demo when built with `--features demo-gui`) |
 | `src/model.rs` / `src/config.rs` / `src/keys.rs` / `src/i18n.rs` | Grid math, profile storage, key normalization, and bilingual i18n |
-| `src/platform/` / `src/overlay.rs` / `src/workers.rs` | Win32 cursor/pixel ops, click-through overlay, and background workers |
-| `src/app.rs` / `src/ui/` | Optional `egui`/`eframe` desktop editor (`gui` feature) |
+| `src/platform/` / `src/overlay.rs` / `src/workers.rs` | Win32 cursor/pixel ops, click-through overlay, and background workers (clipboard/image codecs gated behind `demo-gui`) |
+| `src/app.rs` / `src/ui/` | Optional `egui`/`eframe` interactive visual Demo (`demo-gui` / `gui` feature) |
 | `include/bagbuddy.h` | C / C++ header for `controller_bagbuddy.dll` |
-| `tests/core_tests.rs` | Integration tests for core, SDK, C ABI FFI, and JSON-RPC |
-| `.github/workflows/ci.yml` | GitHub Actions CI & tag release workflow |
+| `examples/rust_sdk_demo.rs` / `examples/c_ffi_demo.c` | Runnable Rust SDK and C FFI integration examples |
+| `tests/core_tests.rs` / `tests/guardrail_tests.rs` | Core, SDK, C ABI FFI, JSON-RPC, and regression guardrail test suites |
+| `.github/workflows/ci.yml` | Dual SDK + Demo CI & tag release workflow |
 | `configs/` / `active_config.json` | Sample profiles and active profile pointer |
 
 ## FAQ
 
-**The window flashes and disappears after I cancel UAC.**  
-Global hotkeys need an administrator. Start again and accept UAC, or pass `--no-admin` for CLI / headless usage.
+**Running `cargo run` says `demo-gui` is not enabled.**  
+The crate is SDK-first (`default = []`). Pass `--features demo-gui` to run the interactive visual Demo, or pass `--json-rpc` / `--headless` / `--dump-json` for headless CLI usage.
 
-**Hotkeys do nothing.**  
-Use the elevated process. If a chip is stuck on “press a key…”, press `Esc`. Modifier keys alone cannot be bound. If the game already uses that key, bind another one, such as a numpad key or `F10`.
+**The Demo window closes after I cancel UAC.**  
+Global hotkeys over elevated games require administrator privileges. Re-launch and accept UAC, or pass `--no-admin` for CLI / JSON-RPC integration.
 
-**Activate is on, but the cursor does not move, or it leaves the screen.**  
-Check that the region’s columns and rows are not zero, and compare target resolution with the screenshot. A miss of about half a cell is the origin: switch between **Cell center** and **Top-left**.
-
-**How do I glue this into Python / C# / Electron / C++?**  
-Spawn `Controller-Bagbuddy.exe --json-rpc --no-admin` for simple line-delimited JSON IPC, or load `controller_bagbuddy.dll` directly using `include/bagbuddy.h`.
+**How do I integrate into Rust / C / C++ / C# / Python / Node.js?**  
+Use the Rust crate directly (zero GUI dependencies by default), load `controller_bagbuddy.dll` with `include/bagbuddy.h` and `examples/c_ffi_demo.c`, or spawn `Controller-Bagbuddy.exe --json-rpc --no-admin` for line-delimited JSON IPC.
 
 ## License
 

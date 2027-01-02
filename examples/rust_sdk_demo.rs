@@ -1,0 +1,135 @@
+//! Minimal headless Rust SDK integration example.
+//!
+//! Run with: `cargo run --example rust_sdk_demo`
+
+use controller_bagbuddy::{BagbuddyCallbacks, BagbuddyEngine, StepOutcome};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+struct HostCallbacks;
+
+impl BagbuddyCallbacks for HostCallbacks {
+    fn on_layout_switched(&self, layout_idx: usize, layout_name: &str) {
+        println!("[hook] layout switched -> #{layout_idx} ({layout_name})");
+    }
+
+    fn on_region_selected(&self, region_idx: usize, region_name: &str) {
+        println!("[hook] region selected -> #{region_idx} ({region_name})");
+    }
+
+    fn on_cell_moved(&self, region_idx: usize, cell_index: usize, screen_x: i32, screen_y: i32) {
+        println!("[hook] cell moved -> region={region_idx}, cell={cell_index}, screen=({screen_x}, {screen_y})");
+    }
+}
+
+const FALLBACK_PROFILE_JSON: &str = r#"{
+  "layouts": [
+    {
+      "name": "Bag",
+      "switch_key": "d",
+      "res_w": "1920",
+      "res_h": "1080",
+      "feature_points": [],
+      "regions": [
+        {
+          "name": "MainGrid",
+          "rx1": 100, "ry1": 100, "rx2": 300, "ry2": 200,
+          "cols": 2, "rows": 2, "cell_w": "100", "cell_h": "50",
+          "origin": "center", "locked": false,
+          "link_left": null, "link_right": 1, "link_up": null, "link_down": null
+        },
+        {
+          "name": "SideGrid",
+          "rx1": 400, "ry1": 100, "rx2": 600, "ry2": 200,
+          "cols": 2, "rows": 2, "cell_w": "100", "cell_h": "50",
+          "origin": "center", "locked": false,
+          "link_left": 0, "link_right": null, "link_up": null, "link_down": null
+        }
+      ]
+    },
+    {
+      "name": "Stash",
+      "switch_key": "s",
+      "res_w": "1920",
+      "res_h": "1080",
+      "feature_points": [],
+      "regions": [
+        {
+          "name": "Vault",
+          "rx1": 200, "ry1": 150, "rx2": 600, "ry2": 350,
+          "cols": 4, "rows": 2, "cell_w": "100", "cell_h": "100",
+          "origin": "center", "locked": false,
+          "link_left": null, "link_right": null, "link_up": null, "link_down": null
+        }
+      ]
+    }
+  ],
+  "hotkeys": {},
+  "cross_region": true
+}"#;
+
+fn load_demo_engine() -> Result<BagbuddyEngine, String> {
+    let default_cfg = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("configs")
+        .join("default.json");
+    if let Ok(json) = std::fs::read_to_string(&default_cfg) {
+        println!("Loaded profile from {}", default_cfg.display());
+        BagbuddyEngine::from_json(&json)
+    } else {
+        println!("Loaded embedded fallback profile JSON");
+        BagbuddyEngine::from_json(FALLBACK_PROFILE_JSON)
+    }
+}
+
+fn main() -> Result<(), String> {
+    let mut engine = load_demo_engine()?;
+    engine.set_callbacks(Some(Arc::new(HostCallbacks)));
+    engine.set_image_size(Some((1920, 1080)));
+    engine.set_cross_region(true);
+
+    println!(
+        "Initial layout: #{} '{}' ({} layouts, {} regions)",
+        engine.current_layout_index(),
+        engine.current_layout().name,
+        engine.layouts().len(),
+        engine.regions().len()
+    );
+    if let Some((x, y)) = engine.current_screen_point() {
+        println!("Initial cell screen point: ({x}, {y})");
+    }
+
+    // Step right enough times to walk across the first region and cross into its linked neighbor.
+    let cols = engine.current_region().cols.max(1);
+    for step_idx in 1..=cols {
+        match engine.step(1, 0) {
+            StepOutcome::Moved {
+                region_idx,
+                cell_index,
+                switched_region,
+            } => {
+                let pt = engine.current_screen_point().unwrap_or((0, 0));
+                println!(
+                    "Step #{step_idx} right -> region={region_idx}, cell={cell_index}, crossed={switched_region}, point=({}, {})",
+                    pt.0, pt.1
+                );
+            }
+            StepOutcome::BlockedAtEdge => println!("Step #{step_idx} right -> blocked at edge"),
+            StepOutcome::Empty => println!("Step #{step_idx} right -> empty region"),
+        }
+    }
+
+    // Switch to the second layout (if present), query its starting point, then switch back.
+    if engine.layouts().len() > 1 && engine.switch_layout(1) {
+        if let Some((x, y)) = engine.current_screen_point() {
+            println!(
+                "Switched layout '{}' initial screen point: ({x}, {y})",
+                engine.current_layout().name
+            );
+        }
+        let _ = engine.switch_layout(0);
+    }
+
+    let exported = engine.export_json()?;
+    println!("Exported profile JSON ({} bytes)", exported.len());
+    Ok(())
+}

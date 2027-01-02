@@ -1,6 +1,7 @@
 //! 非 Windows 平台兼容桩模块：提供无操作占位接口及跨平台剪贴板读写。
 
 use crate::i18n::UiLang;
+#[cfg(feature = "gui")]
 use image::RgbImage;
 
 pub const IS_WINDOWS: bool = false;
@@ -33,6 +34,7 @@ pub fn is_vk_down(_vk: u16) -> bool {
     false
 }
 
+#[cfg(feature = "gui")]
 pub fn grab_clipboard_image() -> Result<Option<RgbImage>, String> {
     Ok(super::grab_arboard_image())
 }

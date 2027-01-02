@@ -2,7 +2,7 @@
 name = "controller-bagbuddy"
 version = "2.0.0"
 edition = "2021"
-description = "Map inventory cells from a screenshot, then glide the cursor onto them with hotkeys."
+description = "Ultra-lightweight grid navigation SDK (Rust crate, C ABI DLL, JSON-RPC) with an optional interactive GUI demo."
 readme = "README.md"
 repository = "https://github.com/giantstriker/Controller-Bagbuddy"
 
@@ -16,18 +16,20 @@ path = "src/lib.rs"
 crate-type = ["rlib", "cdylib"]
 
 [features]
-default = ["gui"]
-gui = ["dep:eframe", "dep:egui", "dep:rfd"]
+default = []
+demo-gui = ["gui"]
+# Backwards-compatible alias enabling the optional interactive Demo GUI stack
+gui = ["dep:eframe", "dep:egui", "dep:rfd", "dep:image", "dep:arboard"]
 ffi = []
 
 [dependencies]
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow"], optional = true }
 egui = { version = "0.31", optional = true }
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "webp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "webp"], optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rfd = { version = "0.15", optional = true }
-arboard = "3"
+arboard = { version = "3", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [

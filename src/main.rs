@@ -130,7 +130,9 @@ fn run_gui() -> i32 {
 #[cfg(not(feature = "gui"))]
 fn run_gui() -> i32 {
     eprintln!(
-        "Controller-Bagbuddy was built without the `gui` feature. Use --json-rpc, --dump-json, --headless, or --version."
+        "Controller-Bagbuddy was built in headless SDK/CLI mode (without `--features demo-gui`).\n\
+         Use `--json-rpc`, `--headless`, `--dump-json`, `--version`, or `--help`.\n\
+         To build the interactive visual Demo GUI, compile with: cargo build --release --features demo-gui"
     );
     1
 }

@@ -1,15 +1,18 @@
 //! Windows 平台原生接口实现：提供 UAC 提权、闭环平滑移鼠、屏幕取色、按键检测与剪贴板支持。
 
 use crate::i18n::{tr, UiLang};
+#[cfg(feature = "gui")]
 use image::RgbImage;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
+#[cfg(feature = "gui")]
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{HANDLE, HWND, POINT};
 use windows_sys::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
 use windows_sys::Win32::Media::{timeBeginPeriod, timeEndPeriod};
+#[cfg(feature = "gui")]
 use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, SetPriorityClass, HIGH_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS,
@@ -17,8 +20,10 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT,
 };
+#[cfg(feature = "gui")]
+use windows_sys::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows_sys::Win32::UI::Shell::{
-    DragQueryFileW, IsUserAnAdmin, SetCurrentProcessExplicitAppUserModelID, ShellExecuteW, HDROP,
+    IsUserAnAdmin, SetCurrentProcessExplicitAppUserModelID, ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetSystemMetrics, MessageBoxW, SetCursorPos, MB_ICONERROR, MB_OK, SM_CXSCREEN,
@@ -27,6 +32,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 pub const IS_WINDOWS: bool = true;
 const APP_USER_MODEL_ID: &str = "GundamSlave.BackpackGridTool";
+#[cfg(feature = "gui")]
 const CF_HDROP: u32 = 15;
 
 fn to_wide_null(s: &str) -> Vec<u16> {
@@ -241,6 +247,7 @@ pub fn is_vk_down(vk: u16) -> bool {
     unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 }
 }
 
+#[cfg(feature = "gui")]
 fn clipboard_hdrop_first_path() -> Option<PathBuf> {
     unsafe {
         if OpenClipboard(std::ptr::null_mut()) == 0 {
@@ -269,6 +276,7 @@ fn clipboard_hdrop_first_path() -> Option<PathBuf> {
 }
 
 /// 从剪贴板获取图片：优先读取位图，其次回退解析资源管理器复制的文件（`CF_HDROP`）。
+#[cfg(feature = "gui")]
 pub fn grab_clipboard_image() -> Result<Option<RgbImage>, String> {
     if let Some(buf) = super::grab_arboard_image() {
         return Ok(Some(buf));
