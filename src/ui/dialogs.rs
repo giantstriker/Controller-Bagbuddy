@@ -1,9 +1,40 @@
 //! 浮动对话框渲染模块：特征色点、区域链接、全部快捷键与悬浮界面切换器。
 
-use crate::app::{BagbuddyApp, CaptureTarget, ModalDialog};
+use crate::app::{BagbuddyApp, CaptureTarget};
 use crate::i18n::{tr, tr_fmt};
-use crate::keys::{default_hotkeys, hotkey_action_title, norm_keysym, pretty_key};
+use crate::keys::{default_hotkeys, hotkey_action_title, pretty_key};
+use crate::model::FeaturePoint;
 use egui::{Color32, RichText, ScrollArea};
+use std::collections::BTreeMap;
+
+/// 特征色点配置弹窗的临时编辑状态。
+#[derive(Debug, Clone)]
+pub struct FeatureDialogState {
+    pub layout_idx: usize,
+    pub points: Vec<FeaturePoint>,
+    pub tol_buf: String,
+    pub selected: Option<usize>,
+    pub pick_on: bool,
+    pub hint: String,
+    pub hint_color: Color32,
+}
+
+/// 区域跨区链接选择弹窗的临时状态。
+#[derive(Debug, Clone)]
+pub struct LinkDialogState {
+    pub src_idx: usize,
+    pub choices: Vec<usize>,
+    pub selected_choice: usize,
+}
+
+/// 全部快捷键设置弹窗的临时编辑状态。
+#[derive(Debug, Clone)]
+pub struct HotkeyDialogState {
+    pub keys: BTreeMap<String, String>,
+    pub layout_keys: Vec<String>,
+    pub waiting: Option<CaptureTarget>,
+    pub hint: String,
+}
 
 /// 渲染所有打开中的浮动窗口及居中模态弹窗。
 pub fn render(app: &mut BagbuddyApp, ctx: &egui::Context) {
@@ -166,7 +197,7 @@ fn render_feature_dialog(app: &mut BagbuddyApp, ctx: &egui::Context) {
         app.show_alert(tr(lang, "tip"), tr(lang, "fp_need_img"));
     }
     if request_clear_confirm {
-        app.modal = Some(ModalDialog::ConfirmClearFeatures);
+        app.open_confirm_clear_features_modal();
     }
 
     if should_save {
@@ -176,21 +207,7 @@ fn render_feature_dialog(app: &mut BagbuddyApp, ctx: &egui::Context) {
             .parse::<i32>()
             .unwrap_or(15)
             .clamp(0, 255) as u8;
-        for p in &mut dlg.points {
-            p.tol = tol;
-        }
-        if let Some(lay) = app.layouts.get_mut(dlg.layout_idx) {
-            lay.feature_points = dlg.points.into_iter().map(|p| p.normalized()).collect();
-            let n = lay.feature_points.len();
-            let name = lay.name.clone();
-            app.save_active_profile();
-            app.status_text = if n > 0 {
-                tr_fmt(lang, "fp_saved", &[("name", &name), ("n", &n.to_string())])
-            } else {
-                tr_fmt(lang, "fp_cleared", &[("name", &name)])
-            };
-            app.mark_worker_dirty();
-        }
+        app.commit_feature_points(dlg.layout_idx, dlg.points, tol);
     } else if open && !should_cancel {
         app.feature_dlg = Some(dlg);
     }
@@ -396,14 +413,7 @@ fn render_hotkey_dialog(app: &mut BagbuddyApp, ctx: &egui::Context) {
         });
 
     if do_save {
-        app.hotkeys = dlg.keys;
-        for (i, k) in dlg.layout_keys.into_iter().enumerate() {
-            if let Some(lay) = app.layouts.get_mut(i) {
-                lay.switch_key = norm_keysym(&k);
-            }
-        }
-        app.save_active_profile();
-        app.mark_worker_dirty();
+        app.commit_hotkey_dialog(dlg.keys, dlg.layout_keys);
     } else if open && !do_cancel {
         app.hotkey_dlg = Some(dlg);
     }

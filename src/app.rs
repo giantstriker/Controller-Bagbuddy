@@ -21,6 +21,9 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+pub use crate::ui::dialogs::{FeatureDialogState, HotkeyDialogState, LinkDialogState};
+pub use crate::ui::modals::ModalDialog;
+
 /// 按键捕获目标：功能动作热键或界面专属切换键。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CaptureTarget {
@@ -39,77 +42,30 @@ pub enum DragMode {
     Se,
 }
 
-/// 特征色点配置弹窗的临时编辑状态。
-#[derive(Debug, Clone)]
-pub struct FeatureDialogState {
-    pub layout_idx: usize,
-    pub points: Vec<FeaturePoint>,
-    pub tol_buf: String,
-    pub selected: Option<usize>,
-    pub pick_on: bool,
-    pub hint: String,
-    pub hint_color: egui::Color32,
-}
-
-/// 区域跨区链接选择弹窗的临时状态。
-#[derive(Debug, Clone)]
-pub struct LinkDialogState {
-    pub src_idx: usize,
-    pub choices: Vec<usize>,
-    pub selected_choice: usize,
-}
-
-/// 全部快捷键设置弹窗的临时编辑状态。
-#[derive(Debug, Clone)]
-pub struct HotkeyDialogState {
-    pub keys: BTreeMap<String, String>,
-    pub layout_keys: Vec<String>,
-    pub waiting: Option<CaptureTarget>,
-    pub hint: String,
-}
-
-/// 居中模态对话框类型（同一时刻最多显示一个）。
-#[derive(Debug, Clone)]
-pub enum ModalDialog {
-    Alert {
-        title: String,
-        message: String,
-    },
-    RenameLayout {
-        idx: usize,
-        buf: String,
-    },
-    RenameRegion {
-        idx: usize,
-        buf: String,
-    },
-    ConfirmNewBox {
-        w: f64,
-        h: f64,
-        old_rect: (f64, f64, f64, f64),
-    },
-    ConfirmClearFeatures,
-    SwitchConfigInput {
-        buf: String,
-    },
-    ConfirmSwitchSave {
-        target: String,
-    },
-    NewConfigInput {
-        buf: String,
-    },
-    ConfirmNewSave {
-        new_name: String,
-    },
-    SaveAsInput {
-        buf: String,
-    },
-    ConfirmSaveAsOverwrite {
-        new_name: String,
-    },
-    ConfirmDeleteConfig {
-        name: String,
-    },
+// Poll Win32 numpad VK_NUMPAD0..=9 first because egui folds numpad digits into Num0..9.
+fn poll_pressed_keysym(ctx: &egui::Context) -> Option<String> {
+    if platform::IS_WINDOWS {
+        for vk in 0x60u16..=0x69u16 {
+            if platform::is_vk_down(vk) {
+                if let Some(sym) = vk_to_keysym(vk) {
+                    return Some(sym);
+                }
+            }
+        }
+    }
+    ctx.input(|i| {
+        for ev in &i.events {
+            if let egui::Event::Key {
+                key, pressed: true, ..
+            } = ev
+            {
+                if let Some(sym) = egui_key_to_keysym(*key) {
+                    return Some(sym.to_string());
+                }
+            }
+        }
+        None
+    })
 }
 
 /// Controller-Bagbuddy 桌面应用主状态。
@@ -335,6 +291,44 @@ impl BagbuddyApp {
         self.cur_region().locked
     }
 
+    pub fn set_region_locked(&mut self, idx: usize, locked: bool) {
+        if self.global_lock {
+            self.status_text = tr(self.ui_lang, "lock_need_global_off_chk").to_string();
+        } else if let Some(r) = self.cur_layout_mut().regions.get_mut(idx) {
+            r.locked = locked;
+        }
+    }
+
+    pub fn apply_grid_dims_from_buffers(&mut self) {
+        let old_cols = self.cur_region().cols;
+        let old_rows = self.cur_region().rows;
+        let new_cols = self
+            .cols_buf
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .filter(|&v| v > 0)
+            .unwrap_or(1);
+        let new_rows = self
+            .rows_buf
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .filter(|&v| v > 0)
+            .unwrap_or(1);
+        if new_cols != old_cols || new_rows != old_rows {
+            let r = self.cur_region_mut();
+            r.cols = new_cols;
+            r.rows = new_rows;
+            r.auto_fill_cell_size();
+            self.refresh_overlay();
+        }
+    }
+
+    pub fn set_cur_region_origin(&mut self, origin: &str) {
+        self.cur_region_mut().origin = origin.to_string();
+    }
+
     pub fn hk_suffix(&self, act: &str) -> String {
         let k = pretty_key(self.hotkeys.get(act).map(|s| s.as_str()).unwrap_or(""));
         if k.is_empty() {
@@ -349,6 +343,208 @@ impl BagbuddyApp {
             title: title.into(),
             message: message.into(),
         });
+    }
+
+    pub fn open_rename_layout_modal(&mut self, idx: usize) {
+        if idx >= self.layouts.len() {
+            return;
+        }
+        self.switch_layout(idx);
+        let old = self.layouts[idx].name.clone();
+        self.modal = Some(ModalDialog::RenameLayout { idx, buf: old });
+    }
+
+    pub fn open_rename_region_modal(&mut self, idx: usize) {
+        if idx >= self.cur_layout().regions.len() {
+            return;
+        }
+        self.select_region(idx);
+        let old = self.cur_layout().regions[idx].name.clone();
+        self.modal = Some(ModalDialog::RenameRegion { idx, buf: old });
+    }
+
+    pub fn open_confirm_new_box_modal(
+        &mut self,
+        w: f64,
+        h: f64,
+        old_rect: (f64, f64, f64, f64),
+    ) {
+        self.modal = Some(ModalDialog::ConfirmNewBox { w, h, old_rect });
+    }
+
+    pub fn open_confirm_clear_features_modal(&mut self) {
+        self.modal = Some(ModalDialog::ConfirmClearFeatures);
+    }
+
+    pub fn open_new_config_modal(&mut self) {
+        self.modal = Some(ModalDialog::NewConfigInput { buf: String::new() });
+    }
+
+    pub fn open_save_as_modal(&mut self) {
+        self.modal = Some(ModalDialog::SaveAsInput {
+            buf: self.active_config.clone(),
+        });
+    }
+
+    pub fn commit_rename_layout(&mut self, idx: usize, raw_name: &str) {
+        let lang = self.ui_lang;
+        let name = raw_name.trim().to_string();
+        if name.is_empty() {
+            self.show_alert(tr(lang, "tip"), tr(lang, "name_empty"));
+            return;
+        }
+        if let Some(lay) = self.layouts.get_mut(idx) {
+            lay.name = name.clone();
+            self.save_active_profile();
+            self.status_text = tr_fmt(lang, "renamed", &[("name", &name)]);
+            self.refresh_overlay();
+            self.mark_worker_dirty();
+        }
+    }
+
+    pub fn commit_rename_region(&mut self, idx: usize, raw_name: &str) {
+        let lang = self.ui_lang;
+        let name = raw_name.trim().to_string();
+        if name.is_empty() {
+            self.show_alert(tr(lang, "tip"), tr(lang, "name_empty"));
+            return;
+        }
+        if let Some(r) = self.cur_layout_mut().regions.get_mut(idx) {
+            r.name = name;
+            self.save_active_profile();
+            self.refresh_overlay();
+        }
+    }
+
+    pub fn confirm_new_box(
+        &mut self,
+        ok: bool,
+        w: f64,
+        h: f64,
+        old_rect: (f64, f64, f64, f64),
+    ) {
+        let lang = self.ui_lang;
+        if ok {
+            self.cur_region_mut().auto_fill_cell_size();
+            self.status_text = tr_fmt(
+                lang,
+                "box_ok",
+                &[("w", &format!("{w:.0}")), ("h", &format!("{h:.0}"))],
+            );
+        } else {
+            self.cur_region_mut()
+                .set_rect(old_rect.0, old_rect.1, old_rect.2, old_rect.3);
+            self.status_text = tr(lang, "box_cancel").to_string();
+        }
+        self.refresh_overlay();
+    }
+
+    pub fn clear_feature_dialog_draft(&mut self) {
+        if let Some(ref mut dlg) = self.feature_dlg {
+            dlg.points.clear();
+            dlg.selected = None;
+        }
+    }
+
+    pub fn commit_feature_points(
+        &mut self,
+        layout_idx: usize,
+        mut points: Vec<FeaturePoint>,
+        tol: u8,
+    ) {
+        let lang = self.ui_lang;
+        for p in &mut points {
+            p.tol = tol;
+        }
+        if let Some(lay) = self.layouts.get_mut(layout_idx) {
+            lay.feature_points = points.into_iter().map(|p| p.normalized()).collect();
+            let n = lay.feature_points.len();
+            let name = lay.name.clone();
+            self.save_active_profile();
+            self.status_text = if n > 0 {
+                tr_fmt(lang, "fp_saved", &[("name", &name), ("n", &n.to_string())])
+            } else {
+                tr_fmt(lang, "fp_cleared", &[("name", &name)])
+            };
+            self.mark_worker_dirty();
+        }
+    }
+
+    pub fn commit_hotkey_dialog(
+        &mut self,
+        keys: BTreeMap<String, String>,
+        layout_keys: Vec<String>,
+    ) {
+        self.hotkeys = keys;
+        for (i, k) in layout_keys.into_iter().enumerate() {
+            if let Some(lay) = self.layouts.get_mut(i) {
+                lay.switch_key = norm_keysym(&k);
+            }
+        }
+        self.save_active_profile();
+        self.mark_worker_dirty();
+    }
+
+    pub fn request_switch_config(&mut self, target: &str) {
+        let lang = self.ui_lang;
+        let target = target.trim().to_string();
+        if target == self.active_config {
+            self.modal = Some(ModalDialog::SwitchConfigInput {
+                buf: self.active_config.clone(),
+            });
+        } else if !self.config_names.contains(&target) {
+            let msg = tr_fmt(lang, "cfg_missing", &[("name", &target)]);
+            self.config_combo_selected = self.active_config.clone();
+            self.show_alert(tr(lang, "tip"), msg);
+        } else {
+            self.modal = Some(ModalDialog::ConfirmSwitchSave { target });
+        }
+    }
+
+    pub fn request_switch_config_from_input(&mut self, raw: &str) {
+        let lang = self.ui_lang;
+        let target = config::safe_config_name(raw);
+        if target == self.active_config {
+            return;
+        }
+        if !self.config_names.contains(&target) {
+            let msg = tr_fmt(lang, "cfg_missing", &[("name", &target)]);
+            self.show_alert(tr(lang, "tip"), msg);
+        } else {
+            self.modal = Some(ModalDialog::ConfirmSwitchSave { target });
+        }
+    }
+
+    pub fn request_new_config_name(&mut self, raw: &str) {
+        let lang = self.ui_lang;
+        let safe = config::safe_config_name(raw);
+        if config::config_path(&self.app_dir, &safe).is_file() {
+            let msg = tr_fmt(lang, "cfg_exists", &[("name", &safe)]);
+            self.show_alert(tr(lang, "tip"), msg);
+        } else {
+            self.modal = Some(ModalDialog::ConfirmNewSave { new_name: safe });
+        }
+    }
+
+    pub fn request_save_as_name(&mut self, raw: &str) {
+        let safe = config::safe_config_name(raw);
+        if safe != self.active_config && config::config_path(&self.app_dir, &safe).is_file() {
+            self.modal = Some(ModalDialog::ConfirmSaveAsOverwrite { new_name: safe });
+        } else {
+            self.perform_save_as(&safe);
+        }
+    }
+
+    pub fn request_delete_config(&mut self) {
+        let lang = self.ui_lang;
+        let names = config::list_config_names(&self.app_dir);
+        if names.len() <= 1 {
+            self.show_alert(tr(lang, "tip"), tr(lang, "cfg_del_last"));
+        } else {
+            self.modal = Some(ModalDialog::ConfirmDeleteConfig {
+                name: self.active_config.clone(),
+            });
+        }
     }
 
     pub fn toggle_language(&mut self) {
@@ -1007,14 +1203,7 @@ impl BagbuddyApp {
     pub fn create_new_config_file(&mut self, name: &str) {
         let safe = config::safe_config_name(name);
         let payload = ProfileConfig {
-            layouts: vec![Layout {
-                name: "背包".to_string(),
-                switch_key: String::new(),
-                res_w: "1920".to_string(),
-                res_h: "1080".to_string(),
-                regions: vec![Region::default()],
-                feature_points: Vec::new(),
-            }],
+            layouts: vec![Layout::default()],
             hotkeys: default_hotkeys(),
             cross_region: false,
         };
@@ -1205,31 +1394,7 @@ impl BagbuddyApp {
                 self.cancel_capture();
                 return;
             }
-            // Poll Win32 numpad VK_NUMPAD0..=9 first because egui folds numpad digits into Num0..9.
-            if platform::IS_WINDOWS {
-                for vk in 0x60u16..=0x69u16 {
-                    if platform::is_vk_down(vk) {
-                        if let Some(sym) = vk_to_keysym(vk) {
-                            self.complete_capture_key(&sym);
-                            return;
-                        }
-                    }
-                }
-            }
-            let pressed = ctx.input(|i| {
-                for ev in &i.events {
-                    if let egui::Event::Key {
-                        key, pressed: true, ..
-                    } = ev
-                    {
-                        if let Some(sym) = egui_key_to_keysym(*key) {
-                            return Some(sym.to_string());
-                        }
-                    }
-                }
-                None
-            });
-            if let Some(sym) = pressed {
+            if let Some(sym) = poll_pressed_keysym(ctx) {
                 self.complete_capture_key(&sym);
             }
             return;
@@ -1246,31 +1411,7 @@ impl BagbuddyApp {
 
         if let Some(ref mut hdlg) = self.hotkey_dlg {
             if hdlg.waiting.is_some() {
-                let mut sym_found: Option<String> = None;
-                if platform::IS_WINDOWS {
-                    for vk in 0x60u16..=0x69u16 {
-                        if platform::is_vk_down(vk) {
-                            sym_found = vk_to_keysym(vk);
-                            break;
-                        }
-                    }
-                }
-                if sym_found.is_none() {
-                    sym_found = ctx.input(|i| {
-                        for ev in &i.events {
-                            if let egui::Event::Key {
-                                key, pressed: true, ..
-                            } = ev
-                            {
-                                if let Some(sym) = egui_key_to_keysym(*key) {
-                                    return Some(sym.to_string());
-                                }
-                            }
-                        }
-                        None
-                    });
-                }
-                if let Some(sym) = sym_found {
+                if let Some(sym) = poll_pressed_keysym(ctx) {
                     let sym = norm_keysym(&sym);
                     if sym == "escape" {
                         hdlg.waiting = None;

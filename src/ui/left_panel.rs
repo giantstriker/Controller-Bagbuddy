@@ -1,7 +1,6 @@
 //! 左侧控制面板 UI 模块：提供截图加载、全局锁定、覆盖层开关、界面/区域管理、网格参数与多游戏配置切换。
 
-use crate::app::{BagbuddyApp, CaptureTarget, ModalDialog};
-use crate::config;
+use crate::app::{BagbuddyApp, CaptureTarget};
 use crate::i18n::tr;
 use crate::model::round3;
 use crate::ui::hotkey_chip_button;
@@ -174,9 +173,7 @@ fn render_layouts_section(app: &mut BagbuddyApp, ui: &mut Ui) {
                         app.switch_layout(i);
                     }
                     if let Some(i) = action_rename {
-                        app.switch_layout(i);
-                        let old = app.layouts[i].name.clone();
-                        app.modal = Some(ModalDialog::RenameLayout { idx: i, buf: old });
+                        app.open_rename_layout_modal(i);
                     }
                     if let Some(i) = action_capture {
                         app.begin_capture(CaptureTarget::Layout(i));
@@ -338,9 +335,7 @@ fn render_regions_section(app: &mut BagbuddyApp, ui: &mut Ui) {
                         app.select_region(i);
                     }
                     if let Some(i) = action_rename {
-                        app.select_region(i);
-                        let old = app.cur_layout().regions[i].name.clone();
-                        app.modal = Some(ModalDialog::RenameRegion { idx: i, buf: old });
+                        app.open_rename_region_modal(i);
                     }
                     if let Some(i) = action_link {
                         app.select_region(i);
@@ -353,11 +348,7 @@ fn render_regions_section(app: &mut BagbuddyApp, ui: &mut Ui) {
                         app.del_region_at(i);
                     }
                     if let Some((i, locked)) = action_toggle_lock {
-                        if app.global_lock {
-                            app.status_text = tr(lang, "lock_need_global_off_chk").to_string();
-                        } else if let Some(r) = app.cur_layout_mut().regions.get_mut(i) {
-                            r.locked = locked;
-                        }
+                        app.set_region_locked(i, locked);
                     }
                 });
         });
@@ -422,29 +413,7 @@ fn render_region_grid_params(app: &mut BagbuddyApp, ui: &mut Ui) {
         ui.label(tr(lang, "rows"));
         let r_resp = ui.add(egui::TextEdit::singleline(&mut app.rows_buf).desired_width(45.0));
         if c_resp.changed() || r_resp.changed() {
-            let old_cols = app.cur_region().cols;
-            let old_rows = app.cur_region().rows;
-            let new_cols = app
-                .cols_buf
-                .trim()
-                .parse::<usize>()
-                .ok()
-                .filter(|&v| v > 0)
-                .unwrap_or(1);
-            let new_rows = app
-                .rows_buf
-                .trim()
-                .parse::<usize>()
-                .ok()
-                .filter(|&v| v > 0)
-                .unwrap_or(1);
-            if new_cols != old_cols || new_rows != old_rows {
-                let r = app.cur_region_mut();
-                r.cols = new_cols;
-                r.rows = new_rows;
-                r.auto_fill_cell_size();
-                app.refresh_overlay();
-            }
+            app.apply_grid_dims_from_buffers();
         }
     });
 
@@ -471,7 +440,7 @@ fn render_region_grid_params(app: &mut BagbuddyApp, ui: &mut Ui) {
             Color32::from_rgb(0xEE, 0xEE, 0xEE)
         });
         if cols[0].add_sized([cols[0].available_width(), 22.0], b1).clicked() {
-            app.cur_region_mut().origin = "center".to_string();
+            app.set_cur_region_origin("center");
         }
         let b2 = egui::Button::new(tr(lang, "topleft")).fill(if !is_center {
             Color32::from_rgb(0xBB, 0xDE, 0xFB)
@@ -479,7 +448,7 @@ fn render_region_grid_params(app: &mut BagbuddyApp, ui: &mut Ui) {
             Color32::from_rgb(0xEE, 0xEE, 0xEE)
         });
         if cols[1].add_sized([cols[1].available_width(), 22.0], b2).clicked() {
-            app.cur_region_mut().origin = "topleft".to_string();
+            app.set_cur_region_origin("topleft");
         }
     });
 
@@ -552,45 +521,26 @@ fn render_profile_section(app: &mut BagbuddyApp, ui: &mut Ui) {
             )
             .clicked()
         {
-            let target = app.config_combo_selected.trim().to_string();
-            if target == app.active_config {
-                app.modal = Some(ModalDialog::SwitchConfigInput {
-                    buf: app.active_config.clone(),
-                });
-            } else if !app.config_names.contains(&target) {
-                let msg = crate::i18n::tr_fmt(lang, "cfg_missing", &[("name", &target)]);
-                app.config_combo_selected = app.active_config.clone();
-                app.show_alert(tr(lang, "tip"), msg);
-            } else {
-                app.modal = Some(ModalDialog::ConfirmSwitchSave { target });
-            }
+            let target = app.config_combo_selected.clone();
+            app.request_switch_config(&target);
         }
         if cols[1]
             .add_sized([cols[1].available_width(), 22.0], egui::Button::new(tr(lang, "new")))
             .clicked()
         {
-            app.modal = Some(ModalDialog::NewConfigInput { buf: String::new() });
+            app.open_new_config_modal();
         }
         if cols[2]
             .add_sized([cols[2].available_width(), 22.0], egui::Button::new(tr(lang, "save_as")))
             .clicked()
         {
-            app.modal = Some(ModalDialog::SaveAsInput {
-                buf: app.active_config.clone(),
-            });
+            app.open_save_as_modal();
         }
         if cols[3]
             .add_sized([cols[3].available_width(), 22.0], egui::Button::new(tr(lang, "delete")))
             .clicked()
         {
-            let names = config::list_config_names(&app.app_dir);
-            if names.len() <= 1 {
-                app.show_alert(tr(lang, "tip"), tr(lang, "cfg_del_last"));
-            } else {
-                app.modal = Some(ModalDialog::ConfirmDeleteConfig {
-                    name: app.active_config.clone(),
-                });
-            }
+            app.request_delete_config();
         }
     });
 

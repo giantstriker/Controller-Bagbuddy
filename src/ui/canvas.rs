@@ -1,6 +1,6 @@
 //! 右侧主画布 UI 模块：负责背包截图显示、等比缩放映射、区域/网格/手柄绘制、跨区连线箭头、特征色点标记及鼠标编辑。
 
-use crate::app::{BagbuddyApp, DragMode, ModalDialog};
+use crate::app::{BagbuddyApp, DragMode};
 use crate::i18n::{tr, tr_fmt};
 use crate::model::{compute_region, FeaturePoint, Region};
 use egui::{Color32, Pos2, Rect, Sense, Shape, Stroke, Ui};
@@ -150,15 +150,20 @@ pub fn render(app: &mut BagbuddyApp, ctx: &egui::Context, ui: &mut Ui) {
             }
         });
         if let Some((kind, idx)) = ctx_action {
-            app.select_region(idx);
             match kind {
-                1 => {
-                    let old = app.cur_layout().regions[idx].name.clone();
-                    app.modal = Some(ModalDialog::RenameRegion { idx, buf: old });
+                1 => app.open_rename_region_modal(idx),
+                2 => {
+                    app.select_region(idx);
+                    app.open_link_dialog(idx);
                 }
-                2 => app.open_link_dialog(idx),
-                3 => app.clear_links_at(idx),
-                4 => app.del_region_at(idx),
+                3 => {
+                    app.select_region(idx);
+                    app.clear_links_at(idx);
+                }
+                4 => {
+                    app.select_region(idx);
+                    app.del_region_at(idx);
+                }
                 _ => {}
             }
         }
@@ -299,11 +304,7 @@ fn handle_canvas_pointer(
                     app.status_text = tr(app.ui_lang, "box_too_small").to_string();
                 } else {
                     app.cur_region_mut().normalize_rect(img_size);
-                    app.modal = Some(ModalDialog::ConfirmNewBox {
-                        w,
-                        h,
-                        old_rect: old,
-                    });
+                    app.open_confirm_new_box_modal(w, h, old);
                 }
             } else {
                 let r = app.cur_region_mut();

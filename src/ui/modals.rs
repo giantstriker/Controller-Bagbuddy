@@ -1,8 +1,51 @@
 //! 居中模态弹窗渲染模块：统一处理提示框、文本输入与二次确认对话框。
 
-use crate::app::{BagbuddyApp, ModalDialog};
-use crate::config;
+use crate::app::BagbuddyApp;
 use crate::i18n::{tr, tr_fmt};
+
+/// 居中模态对话框类型（同一时刻最多显示一个）。
+#[derive(Debug, Clone)]
+pub enum ModalDialog {
+    Alert {
+        title: String,
+        message: String,
+    },
+    RenameLayout {
+        idx: usize,
+        buf: String,
+    },
+    RenameRegion {
+        idx: usize,
+        buf: String,
+    },
+    ConfirmNewBox {
+        w: f64,
+        h: f64,
+        old_rect: (f64, f64, f64, f64),
+    },
+    ConfirmClearFeatures,
+    SwitchConfigInput {
+        buf: String,
+    },
+    ConfirmSwitchSave {
+        target: String,
+    },
+    NewConfigInput {
+        buf: String,
+    },
+    ConfirmNewSave {
+        new_name: String,
+    },
+    SaveAsInput {
+        buf: String,
+    },
+    ConfirmSaveAsOverwrite {
+        new_name: String,
+    },
+    ConfirmDeleteConfig {
+        name: String,
+    },
+}
 
 fn centered_confirm_modal(
     ctx: &egui::Context,
@@ -86,7 +129,7 @@ pub fn render(app: &mut BagbuddyApp, ctx: &egui::Context) {
         }
         ModalDialog::RenameLayout { idx, buf } => {
             let idx = *idx;
-            match centered_text_input_modal(
+            if let Some(submitted) = centered_text_input_modal(
                 ctx,
                 tr(lang, "rename_layout"),
                 tr(lang, "rename_prompt"),
@@ -94,31 +137,15 @@ pub fn render(app: &mut BagbuddyApp, ctx: &egui::Context) {
                 tr(lang, "ok"),
                 tr(lang, "cancel"),
             ) {
-                Some(true) => {
-                    let name = buf.trim().to_string();
-                    if name.is_empty() {
-                        app.modal = Some(ModalDialog::Alert {
-                            title: tr(lang, "tip").to_string(),
-                            message: tr(lang, "name_empty").to_string(),
-                        });
-                        return;
-                    }
-                    if let Some(lay) = app.layouts.get_mut(idx) {
-                        lay.name = name.clone();
-                        app.save_active_profile();
-                        app.status_text = tr_fmt(lang, "renamed", &[("name", &name)]);
-                        app.refresh_overlay();
-                        app.mark_worker_dirty();
-                    }
-                    keep = false;
+                if submitted {
+                    app.commit_rename_layout(idx, buf);
                 }
-                Some(false) => keep = false,
-                None => {}
+                keep = false;
             }
         }
         ModalDialog::RenameRegion { idx, buf } => {
             let idx = *idx;
-            match centered_text_input_modal(
+            if let Some(submitted) = centered_text_input_modal(
                 ctx,
                 tr(lang, "rename_region"),
                 tr(lang, "rename_prompt"),
@@ -126,24 +153,10 @@ pub fn render(app: &mut BagbuddyApp, ctx: &egui::Context) {
                 tr(lang, "ok"),
                 tr(lang, "cancel"),
             ) {
-                Some(true) => {
-                    let name = buf.trim().to_string();
-                    if name.is_empty() {
-                        app.modal = Some(ModalDialog::Alert {
-                            title: tr(lang, "tip").to_string(),
-                            message: tr(lang, "name_empty").to_string(),
-                        });
-                        return;
-                    }
-                    if let Some(r) = app.cur_layout_mut().regions.get_mut(idx) {
-                        r.name = name;
-                        app.save_active_profile();
-                        app.refresh_overlay();
-                    }
-                    keep = false;
+                if submitted {
+                    app.commit_rename_region(idx, buf);
                 }
-                Some(false) => keep = false,
-                None => {}
+                keep = false;
             }
         }
         ModalDialog::ConfirmNewBox { w, h, old_rect } => {
@@ -160,18 +173,7 @@ pub fn render(app: &mut BagbuddyApp, ctx: &egui::Context) {
                 tr(lang, "yes"),
                 tr(lang, "no"),
             ) {
-                if ok {
-                    app.cur_region_mut().auto_fill_cell_size();
-                    app.status_text = tr_fmt(
-                        lang,
-                        "box_ok",
-                        &[("w", &format!("{w:.0}")), ("h", &format!("{h:.0}"))],
-                    );
-                } else {
-                    app.cur_region_mut().set_rect(old.0, old.1, old.2, old.3);
-                    app.status_text = tr(lang, "box_cancel").to_string();
-                }
-                app.refresh_overlay();
+                app.confirm_new_box(ok, w, h, old);
                 keep = false;
             }
         }
@@ -184,10 +186,7 @@ pub fn render(app: &mut BagbuddyApp, ctx: &egui::Context) {
                 tr(lang, "no"),
             ) {
                 if ok {
-                    if let Some(ref mut dlg) = app.feature_dlg {
-                        dlg.points.clear();
-                        dlg.selected = None;
-                    }
+                    app.clear_feature_dialog_draft();
                 }
                 keep = false;
             }
@@ -199,7 +198,7 @@ pub fn render(app: &mut BagbuddyApp, ctx: &egui::Context) {
                 "cfg_switch_prompt",
                 &[("cur", &app.active_config), ("list", &list_str)],
             );
-            match centered_text_input_modal(
+            if let Some(submitted) = centered_text_input_modal(
                 ctx,
                 tr(lang, "cfg_switch_title"),
                 &prompt,
@@ -207,23 +206,10 @@ pub fn render(app: &mut BagbuddyApp, ctx: &egui::Context) {
                 tr(lang, "ok"),
                 tr(lang, "cancel"),
             ) {
-                Some(true) => {
-                    let target = config::safe_config_name(buf);
-                    if target == app.active_config {
-                        keep = false;
-                    } else if !app.config_names.contains(&target) {
-                        app.modal = Some(ModalDialog::Alert {
-                            title: tr(lang, "tip").to_string(),
-                            message: tr_fmt(lang, "cfg_missing", &[("name", &target)]),
-                        });
-                        return;
-                    } else {
-                        app.modal = Some(ModalDialog::ConfirmSwitchSave { target });
-                        return;
-                    }
+                if submitted {
+                    app.request_switch_config_from_input(buf);
                 }
-                Some(false) => keep = false,
-                None => {}
+                keep = false;
             }
         }
         ModalDialog::ConfirmSwitchSave { target } => {
@@ -244,7 +230,7 @@ pub fn render(app: &mut BagbuddyApp, ctx: &egui::Context) {
             }
         }
         ModalDialog::NewConfigInput { buf } => {
-            match centered_text_input_modal(
+            if let Some(submitted) = centered_text_input_modal(
                 ctx,
                 tr(lang, "cfg_new_title"),
                 tr(lang, "cfg_new_name_prompt"),
@@ -252,20 +238,10 @@ pub fn render(app: &mut BagbuddyApp, ctx: &egui::Context) {
                 tr(lang, "ok"),
                 tr(lang, "cancel"),
             ) {
-                Some(true) => {
-                    let safe = config::safe_config_name(buf);
-                    if config::config_path(&app.app_dir, &safe).is_file() {
-                        app.modal = Some(ModalDialog::Alert {
-                            title: tr(lang, "tip").to_string(),
-                            message: tr_fmt(lang, "cfg_exists", &[("name", &safe)]),
-                        });
-                        return;
-                    }
-                    app.modal = Some(ModalDialog::ConfirmNewSave { new_name: safe });
-                    return;
+                if submitted {
+                    app.request_new_config_name(buf);
                 }
-                Some(false) => keep = false,
-                None => {}
+                keep = false;
             }
         }
         ModalDialog::ConfirmNewSave { new_name } => {
@@ -286,7 +262,7 @@ pub fn render(app: &mut BagbuddyApp, ctx: &egui::Context) {
             }
         }
         ModalDialog::SaveAsInput { buf } => {
-            match centered_text_input_modal(
+            if let Some(submitted) = centered_text_input_modal(
                 ctx,
                 tr(lang, "cfg_save_as_title"),
                 tr(lang, "cfg_new_name_prompt"),
@@ -294,19 +270,10 @@ pub fn render(app: &mut BagbuddyApp, ctx: &egui::Context) {
                 tr(lang, "ok"),
                 tr(lang, "cancel"),
             ) {
-                Some(true) => {
-                    let safe = config::safe_config_name(buf);
-                    if safe != app.active_config
-                        && config::config_path(&app.app_dir, &safe).is_file()
-                    {
-                        app.modal = Some(ModalDialog::ConfirmSaveAsOverwrite { new_name: safe });
-                        return;
-                    }
-                    app.perform_save_as(&safe);
-                    keep = false;
+                if submitted {
+                    app.request_save_as_name(buf);
                 }
-                Some(false) => keep = false,
-                None => {}
+                keep = false;
             }
         }
         ModalDialog::ConfirmSaveAsOverwrite { new_name } => {
