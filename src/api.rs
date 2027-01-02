@@ -48,6 +48,7 @@ pub struct BagbuddyEngine {
     mouse_on: bool,
     overlay_on: bool,
     img_size: Option<(u32, u32)>,
+    capturing_suppressed: bool,
     // Lazily initialized on first set_overlay(true) to avoid spawning a Win32 thread in headless mode.
     overlay: Option<ScreenOverlay>,
     workers: Option<BackgroundWorkers>,
@@ -99,6 +100,7 @@ impl BagbuddyEngine {
             mouse_on: false,
             overlay_on: false,
             img_size: None,
+            capturing_suppressed: false,
             overlay: None,
             workers: None,
             worker_rx: None,
@@ -637,7 +639,7 @@ impl BagbuddyEngine {
             layout_i: self.layout_i,
             hotkeys: self.hotkeys.clone(),
             mouse_on: self.mouse_on,
-            capturing: false,
+            capturing: self.capturing_suppressed,
             img_size: self.img_size,
         }
     }
@@ -648,7 +650,7 @@ impl BagbuddyEngine {
         }
     }
 
-    fn refresh_overlay(&self) {
+    pub(crate) fn refresh_overlay(&self) {
         if self.overlay_on {
             if let Some(ref overlay) = self.overlay {
                 let snap =
@@ -663,6 +665,244 @@ impl BagbuddyEngine {
             cb.on_status(&msg);
         }
         self.last_status = msg;
+    }
+}
+
+#[cfg(feature = "gui")]
+impl BagbuddyEngine {
+    pub(crate) fn layouts_mut(&mut self) -> &mut Vec<Layout> {
+        &mut self.layouts
+    }
+
+    pub(crate) fn cur_layout_mut(&mut self) -> &mut Layout {
+        self.ensure_valid_indices();
+        let idx = self.layout_i;
+        &mut self.layouts[idx]
+    }
+
+    pub(crate) fn cur_region_mut(&mut self) -> &mut Region {
+        self.ensure_valid_indices();
+        let li = self.layout_i;
+        let ri = self.cur;
+        &mut self.layouts[li].regions[ri]
+    }
+
+    pub(crate) fn hotkeys_mut(&mut self) -> &mut BTreeMap<String, String> {
+        &mut self.hotkeys
+    }
+
+    pub(crate) fn set_status(&mut self, msg: impl Into<String>) {
+        self.emit_status(msg.into());
+    }
+
+    pub(crate) fn set_capturing_suppressed(&mut self, suppressed: bool) {
+        self.capturing_suppressed = suppressed;
+    }
+
+    pub(crate) fn set_cell_index(&mut self, idx: usize) {
+        self.cell_index = idx;
+    }
+
+    pub(crate) fn sync_workers_now(&self) {
+        self.sync_workers();
+    }
+
+    pub(crate) fn try_recv_worker_event(&self) -> Option<WorkerEvent> {
+        self.worker_rx.as_ref().and_then(|rx| rx.try_recv().ok())
+    }
+
+    pub(crate) fn dup_layout(&mut self) {
+        let mut copy = self.current_layout().clone();
+        copy.name = format!("{} 副本", copy.name);
+        copy.switch_key.clear();
+        self.layouts.push(copy);
+        self.layout_i = self.layouts.len() - 1;
+        self.cur = 0;
+        self.cell_index = 0;
+        self.refresh_overlay();
+        self.sync_workers();
+    }
+
+    pub(crate) fn del_layout(&mut self) -> bool {
+        if self.layouts.len() <= 1 {
+            return false;
+        }
+        self.layouts.remove(self.layout_i);
+        self.layout_i = self.layout_i.min(self.layouts.len() - 1);
+        self.cur = 0;
+        self.cell_index = 0;
+        self.refresh_overlay();
+        self.sync_workers();
+        true
+    }
+
+    pub(crate) fn select_region_with_autofill(&mut self, idx: usize) -> bool {
+        let n = self.current_layout().regions.len();
+        if n == 0 {
+            return false;
+        }
+        self.cur = idx % n;
+        self.cell_index = 0;
+        self.cur_region_mut().auto_fill_cell_size();
+        self.refresh_overlay();
+        true
+    }
+
+    pub(crate) fn add_region_derived(&mut self) {
+        self.ensure_valid_indices();
+        let img_size = self.img_size;
+        let cur = self.cur;
+        let li = self.layout_i;
+        let lay = &mut self.layouts[li];
+        let n = lay.regions.len() + 1;
+        let base = lay.regions[cur.min(lay.regions.len() - 1)].clone();
+        let mut nr = Region {
+            name: format!("区域{n}"),
+            rx1: base.rx1 + 30.0,
+            ry1: base.ry1 + 30.0,
+            rx2: base.rx2 + 30.0,
+            ry2: base.ry2 + 30.0,
+            cols: base.cols,
+            rows: base.rows,
+            cell_w: base.cell_w,
+            cell_h: base.cell_h,
+            origin: base.origin,
+            locked: false,
+            link_left: None,
+            link_right: None,
+            link_up: None,
+            link_down: None,
+        };
+        if img_size.is_some() {
+            nr.normalize_rect(img_size);
+        }
+        nr.auto_fill_cell_size();
+        lay.regions.push(nr);
+        self.cur = lay.regions.len() - 1;
+        self.cell_index = 0;
+        self.refresh_overlay();
+    }
+
+    pub(crate) fn dup_region(&mut self) {
+        self.ensure_valid_indices();
+        let cur = self.cur;
+        let li = self.layout_i;
+        let lay = &mut self.layouts[li];
+        let mut nr = lay.regions[cur.min(lay.regions.len() - 1)].clone();
+        nr.name = format!("{} 副本", nr.name);
+        nr.rx1 += 20.0;
+        nr.ry1 += 20.0;
+        nr.rx2 += 20.0;
+        nr.ry2 += 20.0;
+        nr.link_left = None;
+        nr.link_right = None;
+        nr.link_up = None;
+        nr.link_down = None;
+        lay.regions.push(nr);
+        self.cur = lay.regions.len() - 1;
+        self.cell_index = 0;
+        self.refresh_overlay();
+    }
+
+    pub(crate) fn del_region_at(&mut self, idx: usize) -> bool {
+        let n = self.current_layout().regions.len();
+        if n <= 1 || idx >= n {
+            return false;
+        }
+        let li = self.layout_i;
+        let lay = &mut self.layouts[li];
+        lay.regions.remove(idx);
+        crate::model::fix_region_links(&mut lay.regions, Some(idx));
+        let new_len = lay.regions.len();
+        if self.cur > idx {
+            self.cur -= 1;
+        } else if self.cur == idx {
+            self.cur = idx.min(new_len - 1);
+        }
+        self.cur = self.cur.min(new_len - 1);
+        self.cell_index = 0;
+        self.refresh_overlay();
+        true
+    }
+
+    pub(crate) fn rename_layout(&mut self, idx: usize, name: String) -> bool {
+        if let Some(lay) = self.layouts.get_mut(idx) {
+            lay.name = name.clone();
+            let msg = tr_fmt(self.ui_lang, "renamed", &[("name", &name)]);
+            self.emit_status(msg);
+            self.refresh_overlay();
+            self.sync_workers();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn rename_region(&mut self, idx: usize, name: String) -> bool {
+        if let Some(r) = self.cur_layout_mut().regions.get_mut(idx) {
+            r.name = name;
+            self.refresh_overlay();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn set_layout_feature_points(
+        &mut self,
+        layout_idx: usize,
+        points: Vec<crate::model::FeaturePoint>,
+    ) -> Option<(String, usize)> {
+        let lay = self.layouts.get_mut(layout_idx)?;
+        lay.feature_points = points.into_iter().map(|p| p.normalized()).collect();
+        let n = lay.feature_points.len();
+        let name = lay.name.clone();
+        self.sync_workers();
+        Some((name, n))
+    }
+
+    pub(crate) fn set_all_hotkeys(
+        &mut self,
+        keys: BTreeMap<String, String>,
+        layout_keys: Vec<String>,
+    ) {
+        self.hotkeys = keys;
+        for (i, k) in layout_keys.into_iter().enumerate() {
+            if let Some(lay) = self.layouts.get_mut(i) {
+                lay.switch_key = norm_keysym(&k);
+            }
+        }
+        self.sync_workers();
+    }
+
+    pub(crate) fn save_profile_as(&mut self, name: &str) -> Result<String, String> {
+        let safe = config::safe_config_name(name);
+        self.active_config = safe.clone();
+        let payload = self.profile_payload();
+        config::save_profile(&self.app_dir, &safe, &payload)?;
+        let msg = tr_fmt(self.ui_lang, "cfg_saved_as", &[("name", &safe)]);
+        self.emit_status(msg);
+        Ok(safe)
+    }
+
+    pub(crate) fn create_new_profile(&mut self, name: &str) -> Result<(), String> {
+        let safe = config::safe_config_name(name);
+        let payload = ProfileConfig {
+            layouts: vec![Layout::default()],
+            hotkeys: default_hotkeys(),
+            cross_region: false,
+        };
+        config::save_profile(&self.app_dir, &safe, &payload)?;
+        self.load_profile(&safe)
+    }
+
+    pub(crate) fn delete_profile_by_name(&mut self, name: &str) -> Result<Vec<String>, String> {
+        config::delete_profile(&self.app_dir, name)?;
+        let remain = config::list_config_names(&self.app_dir);
+        if let Some(first) = remain.first() {
+            let _ = self.load_profile(first);
+        }
+        Ok(remain)
     }
 }
 

@@ -9,7 +9,7 @@ use egui::{Color32, RichText, Ui};
 
 /// 渲染底部工具栏（三列：启用控制、目标分辨率、常用快捷键条）。
 pub fn render(app: &mut BagbuddyApp, ui: &mut Ui) {
-    let lang = app.ui_lang;
+    let lang = app.engine.ui_lang();
 
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
@@ -18,10 +18,17 @@ pub fn render(app: &mut BagbuddyApp, ui: &mut Ui) {
                 let extra = app.hk_suffix("toggle_mouse");
                 let act_txt = format!(
                     "{}{}",
-                    tr(lang, if app.mouse_on { "active_on" } else { "active_off" }),
+                    tr(
+                        lang,
+                        if app.engine.is_mouse_active() {
+                            "active_on"
+                        } else {
+                            "active_off"
+                        }
+                    ),
                     extra
                 );
-                let act_bg = if app.mouse_on {
+                let act_bg = if app.engine.is_mouse_active() {
                     Color32::from_rgb(0x2E, 0x7D, 0x32)
                 } else {
                     Color32::from_rgb(0x61, 0x61, 0x61)
@@ -39,7 +46,7 @@ pub fn render(app: &mut BagbuddyApp, ui: &mut Ui) {
                 }
 
                 if ui.checkbox(&mut app.draw_border, tr(lang, "draw_border")).changed()
-                    && app.mouse_on
+                    && app.engine.is_mouse_active()
                 {
                     let on = app.draw_border;
                     app.set_overlay(on);
@@ -75,11 +82,11 @@ pub fn render(app: &mut BagbuddyApp, ui: &mut Ui) {
                 let lay = app.cur_layout_mut();
                 lay.res_w = pw.to_string();
                 lay.res_h = ph.to_string();
-                app.status_text = tr_fmt(
+                app.engine.set_status(tr_fmt(
                     lang,
                     "res_set",
                     &[("w", &pw.to_string()), ("h", &ph.to_string())],
-                );
+                ));
                 app.refresh_overlay();
                 app.mark_worker_dirty();
             }
@@ -114,7 +121,8 @@ pub fn render(app: &mut BagbuddyApp, ui: &mut Ui) {
                 let name = match target {
                     CaptureTarget::Hotkey(act) => hotkey_action_title(lang, act).to_string(),
                     CaptureTarget::Layout(idx) => app
-                        .layouts
+                        .engine
+                        .layouts()
                         .get(*idx)
                         .map(|l| l.name.clone())
                         .unwrap_or_default(),
@@ -147,7 +155,12 @@ pub fn render(app: &mut BagbuddyApp, ui: &mut Ui) {
                         ui.horizontal(|ui| {
                             ui.label(hotkey_short_title(lang, act));
                             let target = CaptureTarget::Hotkey(act.to_string());
-                            let raw = app.hotkeys.get(act).map(|s| s.as_str()).unwrap_or("");
+                            let raw = app
+                                .engine
+                                .hotkeys()
+                                .get(act)
+                                .map(|s| s.as_str())
+                                .unwrap_or("");
                             if hotkey_chip_button(
                                 ui,
                                 app,

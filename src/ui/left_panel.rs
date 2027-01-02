@@ -26,7 +26,7 @@ pub fn render(app: &mut BagbuddyApp, ui: &mut Ui) {
 }
 
 fn render_top_toolbar(app: &mut BagbuddyApp, ui: &mut Ui) {
-    let lang = app.ui_lang;
+    let lang = app.engine.ui_lang();
 
     ui.horizontal(|ui| {
         if ui.button(tr(lang, "open_screenshot")).clicked() {
@@ -45,20 +45,18 @@ fn render_top_toolbar(app: &mut BagbuddyApp, ui: &mut Ui) {
     ui.add_space(4.0);
 
     let lock_label = format!("{}{}", tr(lang, "global_lock"), app.hk_suffix("toggle_global_lock"));
-    if ui.checkbox(&mut app.global_lock, lock_label).changed() {
-        app.status_text = tr(
-            lang,
-            if app.global_lock { "lock_on" } else { "lock_off" },
-        )
-        .to_string();
+    let mut global_lock = app.engine.is_global_lock();
+    if ui.checkbox(&mut global_lock, lock_label).changed() {
+        app.engine.set_global_lock(global_lock);
     }
 
+    let overlay_on = app.engine.is_overlay_active();
     let ov_text = format!(
         "{}{}",
-        tr(lang, if app.overlay_on { "overlay_on" } else { "overlay_off" }),
+        tr(lang, if overlay_on { "overlay_on" } else { "overlay_off" }),
         app.hk_suffix("toggle_overlay")
     );
-    let ov_bg = if app.overlay_on {
+    let ov_bg = if overlay_on {
         Color32::from_rgb(0x15, 0x65, 0xC0)
     } else {
         Color32::from_rgb(0x44, 0x44, 0x44)
@@ -75,7 +73,7 @@ fn render_top_toolbar(app: &mut BagbuddyApp, ui: &mut Ui) {
 }
 
 fn render_layouts_section(app: &mut BagbuddyApp, ui: &mut Ui) {
-    let lang = app.ui_lang;
+    let lang = app.engine.ui_lang();
 
     ui.label(RichText::new(tr(lang, "layouts_title")).strong());
     egui::Frame::NONE
@@ -95,8 +93,8 @@ fn render_layouts_section(app: &mut BagbuddyApp, ui: &mut Ui) {
                     let mut action_open_fp: Option<usize> = None;
                     let mut action_clear_fp: Option<usize> = None;
 
-                    for (i, lay) in app.layouts.iter().enumerate() {
-                        let is_cur = i == app.layout_i;
+                    for (i, lay) in app.engine.layouts().iter().enumerate() {
+                        let is_cur = i == app.engine.current_layout_index();
                         let row_bg = if is_cur {
                             Color32::from_rgb(0xBB, 0xDE, 0xFB)
                         } else {
@@ -223,7 +221,7 @@ fn render_layouts_section(app: &mut BagbuddyApp, ui: &mut Ui) {
 }
 
 fn render_regions_section(app: &mut BagbuddyApp, ui: &mut Ui) {
-    let lang = app.ui_lang;
+    let lang = app.engine.ui_lang();
 
     ui.label(RichText::new(tr(lang, "regions_title")).strong());
     egui::Frame::NONE
@@ -244,8 +242,8 @@ fn render_regions_section(app: &mut BagbuddyApp, ui: &mut Ui) {
                     let mut action_del: Option<usize> = None;
                     let mut action_toggle_lock: Option<(usize, bool)> = None;
 
-                    let global_lock = app.global_lock;
-                    let cur_idx = app.cur;
+                    let global_lock = app.engine.is_global_lock();
+                    let cur_idx = app.engine.current_region_index();
                     let reg_count = app.cur_layout().regions.len();
 
                     for (i, r) in app.cur_layout().regions.iter().enumerate() {
@@ -371,7 +369,7 @@ fn render_regions_section(app: &mut BagbuddyApp, ui: &mut Ui) {
             .add_sized([cols[2].available_width(), 22.0], egui::Button::new(tr(lang, "delete")))
             .clicked()
         {
-            app.del_region_at(app.cur);
+            app.del_region_at(app.engine.current_region_index());
         }
     });
 
@@ -390,7 +388,7 @@ fn render_regions_section(app: &mut BagbuddyApp, ui: &mut Ui) {
 }
 
 fn render_region_grid_params(app: &mut BagbuddyApp, ui: &mut Ui) {
-    let lang = app.ui_lang;
+    let lang = app.engine.ui_lang();
 
     let (rx1, ry1, rx2, ry2) = app.cur_region().rect();
     ui.label(
@@ -462,20 +460,17 @@ fn render_region_grid_params(app: &mut BagbuddyApp, ui: &mut Ui) {
         app.resize_region_from_cells();
     }
 
+    let mut cross_region = app.engine.is_cross_region();
     if ui
-        .checkbox(&mut app.cross_region, tr(lang, "cross_region"))
+        .checkbox(&mut cross_region, tr(lang, "cross_region"))
         .changed()
     {
-        app.status_text = tr(
-            lang,
-            if app.cross_region { "cross_on" } else { "cross_off" },
-        )
-        .to_string();
+        app.engine.set_cross_region(cross_region);
     }
 }
 
 fn render_profile_section(app: &mut BagbuddyApp, ui: &mut Ui) {
-    let lang = app.ui_lang;
+    let lang = app.engine.ui_lang();
 
     ui.columns(3, |cols| {
         if cols[0]
@@ -574,7 +569,7 @@ fn render_info_footer(app: &BagbuddyApp, ui: &mut Ui) {
     let cell_w = round3(cw);
     let cell_h = round3(ch);
     let (tw, th) = lay.target_resolution();
-    let extra = format!("格#{}", app.cell_index % reg.cell_count());
+    let extra = format!("格#{}", app.engine.current_cell_index() % reg.cell_count());
     let info_text = format!(
         "界面 {}  |  {} {}×{}\n格子 {}×{}  步进 {}/{}\n目标分辨率 {}×{}  {}",
         lay.name, reg.name, cols, rows, cell_w, cell_h, cell_w, cell_h, tw, th, extra
@@ -586,7 +581,7 @@ fn render_info_footer(app: &BagbuddyApp, ui: &mut Ui) {
     );
 
     ui.label(
-        RichText::new(&app.status_text)
+        RichText::new(app.engine.last_status())
             .color(Color32::from_rgb(0x66, 0x66, 0x66))
             .size(11.5),
     );

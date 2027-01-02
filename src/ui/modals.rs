@@ -110,7 +110,7 @@ pub fn render(app: &mut BagbuddyApp, ctx: &egui::Context) {
     let Some(mut modal) = app.modal.take() else {
         return;
     };
-    let lang = app.ui_lang;
+    let lang = app.engine.ui_lang();
     let mut keep = true;
 
     match &mut modal {
@@ -196,7 +196,7 @@ pub fn render(app: &mut BagbuddyApp, ctx: &egui::Context) {
             let prompt = tr_fmt(
                 lang,
                 "cfg_switch_prompt",
-                &[("cur", &app.active_config), ("list", &list_str)],
+                &[("cur", app.engine.active_config()), ("list", &list_str)],
             );
             if let Some(submitted) = centered_text_input_modal(
                 ctx,
@@ -214,7 +214,7 @@ pub fn render(app: &mut BagbuddyApp, ctx: &egui::Context) {
         }
         ModalDialog::ConfirmSwitchSave { target } => {
             let target_c = target.clone();
-            let msg = tr_fmt(lang, "cfg_switch_save", &[("name", &app.active_config)]);
+            let msg = tr_fmt(lang, "cfg_switch_save", &[("name", app.engine.active_config())]);
             if let Some(save_first) = centered_confirm_modal(
                 ctx,
                 tr(lang, "cfg_switch_title"),
@@ -246,7 +246,7 @@ pub fn render(app: &mut BagbuddyApp, ctx: &egui::Context) {
         }
         ModalDialog::ConfirmNewSave { new_name } => {
             let target = new_name.clone();
-            let msg = tr_fmt(lang, "cfg_new_save", &[("name", &app.active_config)]);
+            let msg = tr_fmt(lang, "cfg_new_save", &[("name", app.engine.active_config())]);
             if let Some(save_first) = centered_confirm_modal(
                 ctx,
                 tr(lang, "cfg_new_title"),

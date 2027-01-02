@@ -79,9 +79,11 @@ pub fn render(app: &mut BagbuddyApp, ctx: &egui::Context, ui: &mut Ui) {
     handle_canvas_pointer(app, &response, &screen_to_img);
 
     {
+        let cur_idx = app.engine.current_region_index();
+        let cell_idx = app.engine.current_cell_index();
         let regions = &app.cur_layout().regions;
         for (i, reg) in regions.iter().enumerate() {
-            let active = i == app.cur;
+            let active = i == cur_idx;
             let color = if active { COLOR_ACTIVE } else { COLOR_INACTIVE };
             draw_region(
                 &painter,
@@ -89,7 +91,7 @@ pub fn render(app: &mut BagbuddyApp, ctx: &egui::Context, ui: &mut Ui) {
                 color,
                 active,
                 i,
-                app.cell_index,
+                cell_idx,
                 scale,
                 &img_to_screen,
             );
@@ -119,7 +121,7 @@ pub fn render(app: &mut BagbuddyApp, ctx: &egui::Context, ui: &mut Ui) {
         }
     }
 
-    let lang = app.ui_lang;
+    let lang = app.engine.ui_lang();
     if app.capturing.is_none() {
         let mut ctx_action: Option<(u8, usize)> = None;
         response.context_menu(|ui| {
@@ -221,14 +223,19 @@ fn handle_canvas_pointer(
         if let Some(pos) = response.interact_pointer_pos() {
             let (ix, iy) = screen_to_img(pos);
             if let Some(hit) = region_at(&app.cur_layout().regions, ix, iy) {
-                if hit != app.cur {
+                if hit != app.engine.current_region_index() {
                     app.select_region(hit);
                 }
             }
             if response.drag_started_by(egui::PointerButton::Primary) && !app.region_is_locked() {
-                let (mode, switch_to) = hit_handle(&app.cur_layout().regions, app.cur, ix, iy);
+                let (mode, switch_to) = hit_handle(
+                    &app.cur_layout().regions,
+                    app.engine.current_region_index(),
+                    ix,
+                    iy,
+                );
                 if let Some(h) = switch_to {
-                    if h != app.cur {
+                    if h != app.engine.current_region_index() {
                         app.select_region(h);
                     }
                 }
@@ -301,7 +308,8 @@ fn handle_canvas_pointer(
             if mode == DragMode::New {
                 if w < 8.0 || h < 8.0 {
                     app.cur_region_mut().set_rect(old.0, old.1, old.2, old.3);
-                    app.status_text = tr(app.ui_lang, "box_too_small").to_string();
+                    let lang = app.engine.ui_lang();
+                    app.engine.set_status(tr(lang, "box_too_small"));
                 } else {
                     app.cur_region_mut().normalize_rect(img_size);
                     app.open_confirm_new_box_modal(w, h, old);
@@ -332,7 +340,7 @@ fn pick_feature_pixel(app: &mut BagbuddyApp, ix: f64, iy: f64) {
     let px = img.get_pixel(x.round() as u32, y.round() as u32);
     let (r, g, b) = (px[0], px[1], px[2]);
 
-    let lang = app.ui_lang;
+    let lang = app.engine.ui_lang();
     if let Some(ref mut dlg) = app.feature_dlg {
         let tol = dlg
             .tol_buf

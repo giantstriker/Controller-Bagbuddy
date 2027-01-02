@@ -1,23 +1,16 @@
-//! GUI 应用主状态与业务逻辑模块：封装 `BagbuddyApp`、界面/区域编辑、配置持久化、鼠标导航、键盘输入及 `eframe::App` 生命周期。
+//! GUI 应用主状态与业务逻辑模块：组合 `BagbuddyEngine` 作为核心状态单一事实来源，封装桌面交互与 `eframe::App` 生命周期。
 
+use crate::api::BagbuddyEngine;
 use crate::config;
-use crate::i18n::{load_ui_lang, save_ui_lang, tr, tr_fmt, UiLang};
-use crate::keys::{
-    default_hotkeys, egui_key_to_keysym, is_cell_like_action, norm_keysym, pretty_key,
-    vk_to_keysym,
-};
-use crate::model::{
-    clear_region_links, compute_region, fix_region_links, link_regions_auto, parse_pos_float,
-    step_navigation, FeaturePoint, Layout, ProfileConfig, Region, StepOutcome,
-};
-use crate::overlay::{OverlaySnapshot, ScreenOverlay};
+use crate::i18n::{tr, tr_fmt};
+use crate::keys::{egui_key_to_keysym, is_cell_like_action, norm_keysym, pretty_key, vk_to_keysym};
+use crate::model::{parse_pos_float, FeaturePoint, Layout, Region, StepOutcome};
 use crate::platform;
 use crate::ui;
-use crate::workers::{BackgroundWorkers, WorkerEvent, WorkerSharedState};
+use crate::workers::WorkerEvent;
 use image::RgbImage;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -68,31 +61,16 @@ fn poll_pressed_keysym(ctx: &egui::Context) -> Option<String> {
     })
 }
 
-/// Controller-Bagbuddy 桌面应用主状态。
+/// Controller-Bagbuddy 桌面应用主状态：核心业务状态全部委托给 `engine`。
 pub struct BagbuddyApp {
-    pub app_dir: PathBuf,
-    pub ui_lang: UiLang,
+    pub engine: BagbuddyEngine,
 
-    pub active_config: String,
+    pub draw_border: bool,
     pub config_combo_selected: String,
     pub config_names: Vec<String>,
 
-    pub layouts: Vec<Layout>,
-    pub layout_i: usize,
-    pub cur: usize,
-    pub cell_index: usize,
-    pub hotkeys: BTreeMap<String, String>,
-    pub cross_region: bool,
-
-    pub global_lock: bool,
-    pub draw_border: bool,
-    pub mouse_on: bool,
-    pub overlay_on: bool,
-
     pub cols_buf: String,
     pub rows_buf: String,
-
-    pub status_text: String,
 
     pub image: Option<RgbImage>,
     pub texture: Option<egui::TextureHandle>,
@@ -118,11 +96,6 @@ pub struct BagbuddyApp {
     pub switcher_open: bool,
     pub modal: Option<ModalDialog>,
 
-    pub overlay: ScreenOverlay,
-    workers: Option<BackgroundWorkers>,
-    worker_tx: Sender<WorkerEvent>,
-    worker_rx: Receiver<WorkerEvent>,
-
     last_toggle_ts: Option<Instant>,
     last_action_fire: HashMap<String, Instant>,
     last_worker_sync: Instant,
@@ -132,39 +105,24 @@ pub struct BagbuddyApp {
 impl BagbuddyApp {
     /// 初始化桌面应用状态并启动后台热键/特征点检测线程。
     pub fn new(app_dir: PathBuf, cc: &eframe::CreationContext<'_>) -> Self {
-        let ui_lang = load_ui_lang(&app_dir);
-        let (active_config, profile) = config::load_active_profile(&app_dir);
-        let config_names = config::list_config_names(&app_dir);
+        let mut engine = BagbuddyEngine::new(app_dir);
+        let config_names = engine.list_profiles();
+        let active_config = engine.active_config().to_string();
+        let (cols, rows) = {
+            let r = engine.current_region();
+            (r.cols, r.rows)
+        };
 
-        let (worker_tx, worker_rx) = mpsc::channel();
-        let overlay = ScreenOverlay::new();
+        let ctx = cc.egui_ctx.clone();
+        engine.start_workers(Arc::new(move || ctx.request_repaint()));
 
-        let first_reg = profile
-            .layouts
-            .first()
-            .and_then(|l| l.regions.first())
-            .cloned()
-            .unwrap_or_default();
-
-        let mut app = Self {
-            app_dir,
-            ui_lang,
-            config_combo_selected: active_config.clone(),
-            active_config,
-            config_names,
-            layouts: profile.layouts,
-            layout_i: 0,
-            cur: 0,
-            cell_index: 0,
-            hotkeys: profile.hotkeys,
-            cross_region: profile.cross_region,
-            global_lock: true,
+        Self {
+            engine,
             draw_border: true,
-            mouse_on: false,
-            overlay_on: false,
-            cols_buf: first_reg.cols.to_string(),
-            rows_buf: first_reg.rows.to_string(),
-            status_text: tr(ui_lang, "status_load").to_string(),
+            config_combo_selected: active_config,
+            config_names,
+            cols_buf: cols.to_string(),
+            rows_buf: rows.to_string(),
             image: None,
             texture: None,
             image_version: 0,
@@ -185,46 +143,26 @@ impl BagbuddyApp {
             hotkey_dlg: None,
             switcher_open: false,
             modal: None,
-            overlay,
-            workers: None,
-            worker_tx,
-            worker_rx,
             last_toggle_ts: None,
             last_action_fire: HashMap::new(),
             last_worker_sync: Instant::now(),
             worker_dirty: false,
-        };
-
-        let initial_state = app.worker_snapshot();
-        let ctx = cc.egui_ctx.clone();
-        app.workers = Some(BackgroundWorkers::start(
-            initial_state,
-            app.worker_tx.clone(),
-            Arc::new(move || ctx.request_repaint()),
-        ));
-        app
+        }
     }
 
     pub fn img_size(&self) -> Option<(u32, u32)> {
-        self.image.as_ref().map(|im| (im.width(), im.height()))
+        self.engine.image_size()
     }
 
-    pub fn worker_snapshot(&self) -> WorkerSharedState {
-        WorkerSharedState {
-            layouts: self.layouts.clone(),
-            layout_i: self.layout_i,
-            hotkeys: self.hotkeys.clone(),
-            mouse_on: self.mouse_on,
-            // Pause global hotkeys while binding keys or typing in text fields/modals while inactive.
-            capturing: self.capturing.is_some()
-                || self
-                    .hotkey_dlg
-                    .as_ref()
-                    .map(|d| d.waiting.is_some())
-                    .unwrap_or(false)
-                || (!self.mouse_on && (self.ui_wants_keyboard || self.modal.is_some())),
-            img_size: self.img_size(),
-        }
+    fn compute_capturing_suppressed(&self) -> bool {
+        // Pause global hotkeys while binding keys or typing in text fields/modals while inactive.
+        self.capturing.is_some()
+            || self
+                .hotkey_dlg
+                .as_ref()
+                .map(|d| d.waiting.is_some())
+                .unwrap_or(false)
+            || (!self.engine.is_mouse_active() && (self.ui_wants_keyboard || self.modal.is_some()))
     }
 
     pub fn mark_worker_dirty(&mut self) {
@@ -232,52 +170,34 @@ impl BagbuddyApp {
     }
 
     pub fn flush_worker_sync(&mut self) {
+        let suppressed = self.compute_capturing_suppressed();
+        self.engine.set_capturing_suppressed(suppressed);
         if self.worker_dirty || self.last_worker_sync.elapsed() > Duration::from_millis(250) {
-            if let Some(ref w) = self.workers {
-                w.sync_state(self.worker_snapshot());
-            }
+            self.engine.sync_workers_now();
             self.worker_dirty = false;
             self.last_worker_sync = Instant::now();
         }
     }
 
-    pub fn ensure_valid_indices(&mut self) {
-        if self.layouts.is_empty() {
-            self.layouts.push(Layout::default());
-        }
-        self.layout_i = self.layout_i.min(self.layouts.len() - 1);
-        if self.layouts[self.layout_i].regions.is_empty() {
-            self.layouts[self.layout_i].regions.push(Region::default());
-        }
-        self.cur = self.cur.min(self.layouts[self.layout_i].regions.len() - 1);
-    }
-
     pub fn cur_layout(&self) -> &Layout {
-        &self.layouts[self.layout_i.min(self.layouts.len().saturating_sub(1))]
+        self.engine.current_layout()
     }
 
     pub fn cur_layout_mut(&mut self) -> &mut Layout {
-        self.ensure_valid_indices();
-        let idx = self.layout_i;
-        &mut self.layouts[idx]
+        self.engine.cur_layout_mut()
     }
 
     pub fn cur_region(&self) -> &Region {
-        let lay = self.cur_layout();
-        &lay.regions[self.cur.min(lay.regions.len().saturating_sub(1))]
+        self.engine.current_region()
     }
 
     pub fn cur_region_mut(&mut self) -> &mut Region {
-        self.ensure_valid_indices();
-        let li = self.layout_i;
-        let ri = self.cur;
-        &mut self.layouts[li].regions[ri]
+        self.engine.cur_region_mut()
     }
 
     pub fn sync_region_buffers(&mut self) {
-        self.ensure_valid_indices();
         let (cols, rows) = {
-            let r = self.cur_region();
+            let r = self.engine.current_region();
             (r.cols, r.rows)
         };
         self.cols_buf = cols.to_string();
@@ -285,16 +205,14 @@ impl BagbuddyApp {
     }
 
     pub fn region_is_locked(&self) -> bool {
-        if self.global_lock {
-            return true;
-        }
-        self.cur_region().locked
+        self.engine.is_global_lock() || self.engine.current_region().locked
     }
 
     pub fn set_region_locked(&mut self, idx: usize, locked: bool) {
-        if self.global_lock {
-            self.status_text = tr(self.ui_lang, "lock_need_global_off_chk").to_string();
-        } else if let Some(r) = self.cur_layout_mut().regions.get_mut(idx) {
+        if self.engine.is_global_lock() {
+            let lang = self.engine.ui_lang();
+            self.engine.set_status(tr(lang, "lock_need_global_off_chk"));
+        } else if let Some(r) = self.engine.cur_layout_mut().regions.get_mut(idx) {
             r.locked = locked;
         }
     }
@@ -330,7 +248,13 @@ impl BagbuddyApp {
     }
 
     pub fn hk_suffix(&self, act: &str) -> String {
-        let k = pretty_key(self.hotkeys.get(act).map(|s| s.as_str()).unwrap_or(""));
+        let k = pretty_key(
+            self.engine
+                .hotkeys()
+                .get(act)
+                .map(|s| s.as_str())
+                .unwrap_or(""),
+        );
         if k.is_empty() {
             String::new()
         } else {
@@ -346,20 +270,20 @@ impl BagbuddyApp {
     }
 
     pub fn open_rename_layout_modal(&mut self, idx: usize) {
-        if idx >= self.layouts.len() {
+        if idx >= self.engine.layouts().len() {
             return;
         }
         self.switch_layout(idx);
-        let old = self.layouts[idx].name.clone();
+        let old = self.engine.layouts()[idx].name.clone();
         self.modal = Some(ModalDialog::RenameLayout { idx, buf: old });
     }
 
     pub fn open_rename_region_modal(&mut self, idx: usize) {
-        if idx >= self.cur_layout().regions.len() {
+        if idx >= self.engine.regions().len() {
             return;
         }
         self.select_region(idx);
-        let old = self.cur_layout().regions[idx].name.clone();
+        let old = self.engine.regions()[idx].name.clone();
         self.modal = Some(ModalDialog::RenameRegion { idx, buf: old });
     }
 
@@ -382,37 +306,34 @@ impl BagbuddyApp {
 
     pub fn open_save_as_modal(&mut self) {
         self.modal = Some(ModalDialog::SaveAsInput {
-            buf: self.active_config.clone(),
+            buf: self.engine.active_config().to_string(),
         });
     }
 
     pub fn commit_rename_layout(&mut self, idx: usize, raw_name: &str) {
-        let lang = self.ui_lang;
+        let lang = self.engine.ui_lang();
         let name = raw_name.trim().to_string();
         if name.is_empty() {
             self.show_alert(tr(lang, "tip"), tr(lang, "name_empty"));
             return;
         }
-        if let Some(lay) = self.layouts.get_mut(idx) {
-            lay.name = name.clone();
+        if self.engine.rename_layout(idx, name.clone()) {
             self.save_active_profile();
-            self.status_text = tr_fmt(lang, "renamed", &[("name", &name)]);
-            self.refresh_overlay();
+            self.engine
+                .set_status(tr_fmt(lang, "renamed", &[("name", &name)]));
             self.mark_worker_dirty();
         }
     }
 
     pub fn commit_rename_region(&mut self, idx: usize, raw_name: &str) {
-        let lang = self.ui_lang;
+        let lang = self.engine.ui_lang();
         let name = raw_name.trim().to_string();
         if name.is_empty() {
             self.show_alert(tr(lang, "tip"), tr(lang, "name_empty"));
             return;
         }
-        if let Some(r) = self.cur_layout_mut().regions.get_mut(idx) {
-            r.name = name;
+        if self.engine.rename_region(idx, name) {
             self.save_active_profile();
-            self.refresh_overlay();
         }
     }
 
@@ -423,18 +344,18 @@ impl BagbuddyApp {
         h: f64,
         old_rect: (f64, f64, f64, f64),
     ) {
-        let lang = self.ui_lang;
+        let lang = self.engine.ui_lang();
         if ok {
             self.cur_region_mut().auto_fill_cell_size();
-            self.status_text = tr_fmt(
+            self.engine.set_status(tr_fmt(
                 lang,
                 "box_ok",
                 &[("w", &format!("{w:.0}")), ("h", &format!("{h:.0}"))],
-            );
+            ));
         } else {
             self.cur_region_mut()
                 .set_rect(old_rect.0, old_rect.1, old_rect.2, old_rect.3);
-            self.status_text = tr(lang, "box_cancel").to_string();
+            self.engine.set_status(tr(lang, "box_cancel"));
         }
         self.refresh_overlay();
     }
@@ -452,20 +373,18 @@ impl BagbuddyApp {
         mut points: Vec<FeaturePoint>,
         tol: u8,
     ) {
-        let lang = self.ui_lang;
+        let lang = self.engine.ui_lang();
         for p in &mut points {
             p.tol = tol;
         }
-        if let Some(lay) = self.layouts.get_mut(layout_idx) {
-            lay.feature_points = points.into_iter().map(|p| p.normalized()).collect();
-            let n = lay.feature_points.len();
-            let name = lay.name.clone();
+        if let Some((name, n)) = self.engine.set_layout_feature_points(layout_idx, points) {
             self.save_active_profile();
-            self.status_text = if n > 0 {
+            let status = if n > 0 {
                 tr_fmt(lang, "fp_saved", &[("name", &name), ("n", &n.to_string())])
             } else {
                 tr_fmt(lang, "fp_cleared", &[("name", &name)])
             };
+            self.engine.set_status(status);
             self.mark_worker_dirty();
         }
     }
@@ -475,26 +394,20 @@ impl BagbuddyApp {
         keys: BTreeMap<String, String>,
         layout_keys: Vec<String>,
     ) {
-        self.hotkeys = keys;
-        for (i, k) in layout_keys.into_iter().enumerate() {
-            if let Some(lay) = self.layouts.get_mut(i) {
-                lay.switch_key = norm_keysym(&k);
-            }
-        }
+        self.engine.set_all_hotkeys(keys, layout_keys);
         self.save_active_profile();
         self.mark_worker_dirty();
     }
 
     pub fn request_switch_config(&mut self, target: &str) {
-        let lang = self.ui_lang;
+        let lang = self.engine.ui_lang();
+        let active = self.engine.active_config().to_string();
         let target = target.trim().to_string();
-        if target == self.active_config {
-            self.modal = Some(ModalDialog::SwitchConfigInput {
-                buf: self.active_config.clone(),
-            });
+        if target == active {
+            self.modal = Some(ModalDialog::SwitchConfigInput { buf: active });
         } else if !self.config_names.contains(&target) {
             let msg = tr_fmt(lang, "cfg_missing", &[("name", &target)]);
-            self.config_combo_selected = self.active_config.clone();
+            self.config_combo_selected = active;
             self.show_alert(tr(lang, "tip"), msg);
         } else {
             self.modal = Some(ModalDialog::ConfirmSwitchSave { target });
@@ -502,9 +415,9 @@ impl BagbuddyApp {
     }
 
     pub fn request_switch_config_from_input(&mut self, raw: &str) {
-        let lang = self.ui_lang;
+        let lang = self.engine.ui_lang();
         let target = config::safe_config_name(raw);
-        if target == self.active_config {
+        if target == self.engine.active_config() {
             return;
         }
         if !self.config_names.contains(&target) {
@@ -516,9 +429,9 @@ impl BagbuddyApp {
     }
 
     pub fn request_new_config_name(&mut self, raw: &str) {
-        let lang = self.ui_lang;
+        let lang = self.engine.ui_lang();
         let safe = config::safe_config_name(raw);
-        if config::config_path(&self.app_dir, &safe).is_file() {
+        if config::config_path(self.engine.app_dir(), &safe).is_file() {
             let msg = tr_fmt(lang, "cfg_exists", &[("name", &safe)]);
             self.show_alert(tr(lang, "tip"), msg);
         } else {
@@ -528,7 +441,9 @@ impl BagbuddyApp {
 
     pub fn request_save_as_name(&mut self, raw: &str) {
         let safe = config::safe_config_name(raw);
-        if safe != self.active_config && config::config_path(&self.app_dir, &safe).is_file() {
+        if safe != self.engine.active_config()
+            && config::config_path(self.engine.app_dir(), &safe).is_file()
+        {
             self.modal = Some(ModalDialog::ConfirmSaveAsOverwrite { new_name: safe });
         } else {
             self.perform_save_as(&safe);
@@ -536,61 +451,38 @@ impl BagbuddyApp {
     }
 
     pub fn request_delete_config(&mut self) {
-        let lang = self.ui_lang;
-        let names = config::list_config_names(&self.app_dir);
+        let lang = self.engine.ui_lang();
+        let names = self.engine.list_profiles();
         if names.len() <= 1 {
             self.show_alert(tr(lang, "tip"), tr(lang, "cfg_del_last"));
         } else {
             self.modal = Some(ModalDialog::ConfirmDeleteConfig {
-                name: self.active_config.clone(),
+                name: self.engine.active_config().to_string(),
             });
         }
     }
 
     pub fn toggle_language(&mut self) {
-        self.ui_lang = self.ui_lang.toggle();
-        save_ui_lang(&self.app_dir, self.ui_lang);
-        self.status_text = tr(self.ui_lang, "lang_switched").to_string();
+        let next = self.engine.ui_lang().toggle();
+        self.engine.set_language(next);
     }
 
     pub fn refresh_overlay(&self) {
-        if self.overlay_on {
-            let snap = OverlaySnapshot::from_layout(self.cur_layout(), self.cur, self.img_size());
-            self.overlay.show(snap);
-        }
+        self.engine.refresh_overlay();
     }
 
     pub fn set_overlay(&mut self, on: bool) {
-        self.overlay_on = on;
-        if on {
-            let snap = OverlaySnapshot::from_layout(self.cur_layout(), self.cur, self.img_size());
-            self.overlay.show(snap);
-        } else {
-            self.overlay.hide();
-        }
+        self.engine.set_overlay(on);
     }
 
     pub fn toggle_overlay(&mut self) {
-        let next = !self.overlay_on;
-        self.set_overlay(next);
-        self.status_text = tr(
-            self.ui_lang,
-            if next {
-                "overlay_status_on"
-            } else {
-                "overlay_status_off"
-            },
-        )
-        .to_string();
+        let next = !self.engine.is_overlay_active();
+        self.engine.set_overlay(next);
     }
 
     pub fn toggle_global_lock(&mut self) {
-        self.global_lock = !self.global_lock;
-        self.status_text = tr(
-            self.ui_lang,
-            if self.global_lock { "lock_on" } else { "lock_off" },
-        )
-        .to_string();
+        let next = !self.engine.is_global_lock();
+        self.engine.set_global_lock(next);
     }
 
     /// 切换移鼠主激活态（含 350ms 防抖并联动全局锁定与屏幕边框覆盖层）。
@@ -604,238 +496,122 @@ impl BagbuddyApp {
         }
         self.last_toggle_ts = Some(now);
 
-        if self.mouse_on {
-            self.stop_mouse();
+        let lang = self.engine.ui_lang();
+        if self.engine.is_mouse_active() {
+            self.engine.set_mouse_active(false);
             if self.draw_border {
-                self.set_overlay(false);
+                self.engine.set_overlay(false);
             }
-            self.status_text = tr(self.ui_lang, "closed").to_string();
+            self.engine.set_status(tr(lang, "closed"));
         } else {
-            self.global_lock = true;
-            self.start_mouse();
-            let name = self.cur_layout().name.clone();
+            if !platform::IS_WINDOWS {
+                self.show_alert(tr(lang, "tip"), tr(lang, "mouse_win_only"));
+            }
+            self.engine.set_global_lock(true);
+            self.engine.set_mouse_active(true);
+            let name = self.engine.current_layout().name.clone();
             if self.draw_border {
-                self.set_overlay(true);
-                self.status_text = tr_fmt(self.ui_lang, "activated_border", &[("name", &name)]);
+                self.engine.set_overlay(true);
+                self.engine
+                    .set_status(tr_fmt(lang, "activated_border", &[("name", &name)]));
             } else {
-                self.status_text = tr_fmt(self.ui_lang, "activated", &[("name", &name)]);
+                self.engine
+                    .set_status(tr_fmt(lang, "activated", &[("name", &name)]));
             }
         }
-        self.mark_worker_dirty();
-    }
-
-    fn start_mouse(&mut self) {
-        if !platform::IS_WINDOWS {
-            self.show_alert(
-                tr(self.ui_lang, "tip"),
-                tr(self.ui_lang, "mouse_win_only"),
-            );
-        }
-        self.mouse_on = true;
-        self.status_text = tr(self.ui_lang, "mouse_status_on").to_string();
-        platform::set_process_priority(true);
-        if self.overlay_on {
-            self.overlay.pin_top();
-        }
-        self.mark_worker_dirty();
-    }
-
-    fn stop_mouse(&mut self) {
-        self.mouse_on = false;
-        self.status_text = tr(self.ui_lang, "mouse_status_off").to_string();
-        platform::set_process_priority(false);
         self.mark_worker_dirty();
     }
 
     pub fn switch_layout(&mut self, idx: usize) {
-        if self.layouts.is_empty() {
+        let len = self.engine.layouts().len();
+        if len == 0 {
             return;
         }
-        self.layout_i = idx % self.layouts.len();
-        self.cur = 0;
-        self.cell_index = 0;
+        self.engine.switch_layout(idx % len);
         self.sync_region_buffers();
-        let name = self.cur_layout().name.clone();
-        let key = pretty_key(&self.cur_layout().switch_key);
-        self.status_text = tr_fmt(
-            self.ui_lang,
-            "layout_cur",
-            &[("name", &name), ("key", &key)],
-        );
-        self.refresh_overlay();
         self.mark_worker_dirty();
     }
 
     pub fn switch_layout_delta(&mut self, delta: isize) {
-        if self.layouts.is_empty() {
+        let len = self.engine.layouts().len();
+        if len == 0 {
             return;
         }
-        let n = self.layouts.len() as isize;
-        let next = (self.layout_i as isize + delta).rem_euclid(n) as usize;
+        let next = (self.engine.current_layout_index() as isize + delta)
+            .rem_euclid(len as isize) as usize;
         self.switch_layout(next);
     }
 
     pub fn add_layout(&mut self) {
-        let n = self.layouts.len() + 1;
-        self.layouts.push(Layout {
+        let n = self.engine.layouts().len() + 1;
+        self.engine.add_layout(Layout {
             name: format!("界面{n}"),
-            switch_key: String::new(),
-            res_w: "1920".to_string(),
-            res_h: "1080".to_string(),
-            regions: vec![Region::default()],
-            feature_points: Vec::new(),
+            ..Layout::default()
         });
-        self.layout_i = self.layouts.len() - 1;
-        self.cur = 0;
-        self.cell_index = 0;
         self.sync_region_buffers();
         self.save_active_profile();
-        self.refresh_overlay();
         self.mark_worker_dirty();
     }
 
     pub fn dup_layout(&mut self) {
-        let src = self.cur_layout().clone();
-        let mut copy = src;
-        copy.name = format!("{} 副本", copy.name);
-        copy.switch_key.clear();
-        self.layouts.push(copy);
-        self.layout_i = self.layouts.len() - 1;
-        self.cur = 0;
-        self.cell_index = 0;
+        self.engine.dup_layout();
         self.sync_region_buffers();
         self.save_active_profile();
-        self.refresh_overlay();
         self.mark_worker_dirty();
     }
 
     pub fn del_layout(&mut self) {
-        if self.layouts.len() <= 1 {
-            self.show_alert(
-                tr(self.ui_lang, "tip"),
-                tr(self.ui_lang, "keep_one_layout"),
-            );
+        if !self.engine.del_layout() {
+            let lang = self.engine.ui_lang();
+            self.show_alert(tr(lang, "tip"), tr(lang, "keep_one_layout"));
             return;
         }
-        self.layouts.remove(self.layout_i);
-        self.layout_i = self.layout_i.min(self.layouts.len() - 1);
-        self.cur = 0;
-        self.cell_index = 0;
         self.sync_region_buffers();
         self.save_active_profile();
-        self.refresh_overlay();
         self.mark_worker_dirty();
     }
 
     pub fn select_region(&mut self, idx: usize) {
-        let n = self.cur_layout().regions.len();
-        if n == 0 {
-            return;
+        if self.engine.select_region_with_autofill(idx) {
+            self.sync_region_buffers();
         }
-        self.cur = idx % n;
-        self.cell_index = 0;
-        self.cur_region_mut().auto_fill_cell_size();
-        self.sync_region_buffers();
-        self.refresh_overlay();
     }
 
     pub fn select_region_delta(&mut self, delta: isize) {
-        let n = self.cur_layout().regions.len();
+        let n = self.engine.regions().len();
         if n == 0 {
             return;
         }
-        let next = (self.cur as isize + delta).rem_euclid(n as isize) as usize;
+        let next = (self.engine.current_region_index() as isize + delta)
+            .rem_euclid(n as isize) as usize;
         self.select_region(next);
     }
 
     pub fn add_region(&mut self) {
-        let img_size = self.img_size();
-        let cur = self.cur;
-        let lay = self.cur_layout_mut();
-        let n = lay.regions.len() + 1;
-        let base = lay.regions[cur.min(lay.regions.len() - 1)].clone();
-        let mut nr = Region {
-            name: format!("区域{n}"),
-            rx1: base.rx1 + 30.0,
-            ry1: base.ry1 + 30.0,
-            rx2: base.rx2 + 30.0,
-            ry2: base.ry2 + 30.0,
-            cols: base.cols,
-            rows: base.rows,
-            cell_w: base.cell_w,
-            cell_h: base.cell_h,
-            origin: base.origin,
-            locked: false,
-            link_left: None,
-            link_right: None,
-            link_up: None,
-            link_down: None,
-        };
-        if img_size.is_some() {
-            nr.normalize_rect(img_size);
-        }
-        nr.auto_fill_cell_size();
-        lay.regions.push(nr);
-        self.cur = lay.regions.len() - 1;
-        self.cell_index = 0;
+        self.engine.add_region_derived();
         self.sync_region_buffers();
-        self.refresh_overlay();
     }
 
     pub fn dup_region(&mut self) {
-        let cur = self.cur;
-        let lay = self.cur_layout_mut();
-        let base = lay.regions[cur.min(lay.regions.len() - 1)].clone();
-        let mut nr = base;
-        nr.name = format!("{} 副本", nr.name);
-        nr.rx1 += 20.0;
-        nr.ry1 += 20.0;
-        nr.rx2 += 20.0;
-        nr.ry2 += 20.0;
-        nr.link_left = None;
-        nr.link_right = None;
-        nr.link_up = None;
-        nr.link_down = None;
-        lay.regions.push(nr);
-        self.cur = lay.regions.len() - 1;
-        self.cell_index = 0;
+        self.engine.dup_region();
         self.sync_region_buffers();
-        self.refresh_overlay();
     }
 
     pub fn del_region_at(&mut self, idx: usize) {
-        let n = self.cur_layout().regions.len();
-        if n <= 1 {
-            self.show_alert(
-                tr(self.ui_lang, "tip"),
-                tr(self.ui_lang, "keep_one_region"),
-            );
+        if self.engine.regions().len() <= 1 {
+            let lang = self.engine.ui_lang();
+            self.show_alert(tr(lang, "tip"), tr(lang, "keep_one_region"));
             return;
         }
-        if idx >= n {
-            return;
+        if self.engine.del_region_at(idx) {
+            self.sync_region_buffers();
         }
-        let lay = self.cur_layout_mut();
-        lay.regions.remove(idx);
-        fix_region_links(&mut lay.regions, Some(idx));
-        let new_len = lay.regions.len();
-        if self.cur > idx {
-            self.cur -= 1;
-        } else if self.cur == idx {
-            self.cur = idx.min(new_len - 1);
-        }
-        self.cur = self.cur.min(new_len - 1);
-        self.cell_index = 0;
-        self.sync_region_buffers();
-        self.refresh_overlay();
     }
 
     pub fn resize_region_from_cells(&mut self) {
+        let lang = self.engine.ui_lang();
         if self.region_is_locked() {
-            self.show_alert(
-                tr(self.ui_lang, "tip"),
-                tr(self.ui_lang, "region_locked_resize_dot"),
-            );
+            self.show_alert(tr(lang, "tip"), tr(lang, "region_locked_resize_dot"));
             return;
         }
         let img_size = self.img_size();
@@ -850,17 +626,18 @@ impl BagbuddyApp {
                 self.refresh_overlay();
             }
             _ => {
-                self.show_alert(tr(self.ui_lang, "tip"), tr(self.ui_lang, "need_cell_wh"));
+                self.show_alert(tr(lang, "tip"), tr(lang, "need_cell_wh"));
             }
         }
     }
 
     pub fn edit_nudge(&mut self, dx: f64, dy: f64, dw: f64, dh: f64) {
-        if self.mouse_on {
+        if self.engine.is_mouse_active() {
             return;
         }
         if self.region_is_locked() {
-            self.status_text = tr(self.ui_lang, "region_locked_resize").to_string();
+            let lang = self.engine.ui_lang();
+            self.engine.set_status(tr(lang, "region_locked_resize"));
             return;
         }
         let img_size = self.img_size();
@@ -874,11 +651,12 @@ impl BagbuddyApp {
     }
 
     pub fn edit_inflate(&mut self, amount: f64) {
-        if self.mouse_on {
+        if self.engine.is_mouse_active() {
             return;
         }
         if self.region_is_locked() {
-            self.status_text = tr(self.ui_lang, "region_locked_resize").to_string();
+            let lang = self.engine.ui_lang();
+            self.engine.set_status(tr(lang, "region_locked_resize"));
             return;
         }
         let img_size = self.img_size();
@@ -892,12 +670,10 @@ impl BagbuddyApp {
     }
 
     pub fn open_link_dialog(&mut self, src_idx: usize) {
-        let n = self.cur_layout().regions.len();
+        let n = self.engine.regions().len();
         if n < 2 {
-            self.show_alert(
-                tr(self.ui_lang, "tip"),
-                tr(self.ui_lang, "need_two_regions"),
-            );
+            let lang = self.engine.ui_lang();
+            self.show_alert(tr(lang, "tip"), tr(lang, "need_two_regions"));
             return;
         }
         if src_idx >= n {
@@ -912,46 +688,39 @@ impl BagbuddyApp {
     }
 
     pub fn apply_region_link(&mut self, src_idx: usize, dst_idx: usize) {
-        let lay = self.cur_layout_mut();
-        if let Some((dir, old)) = link_regions_auto(&mut lay.regions, src_idx, dst_idx) {
-            let a_name = lay.regions[src_idx].name.clone();
-            let b_name = lay.regions[dst_idx].name.clone();
+        if let Some((dir, old)) = self.engine.link_regions(src_idx, dst_idx) {
+            let regs = self.engine.regions();
+            let a_name = regs[src_idx].name.clone();
+            let b_name = regs[dst_idx].name.clone();
             let dname = dir.zh_label();
             let mut tip = format!("已双向链接：{a_name} —{dname}→ {b_name}");
             if let Some(old_i) = old {
                 if old_i != dst_idx {
-                    let old_name = lay
-                        .regions
+                    let old_name = regs
                         .get(old_i)
                         .map(|r| r.name.clone())
                         .unwrap_or_else(|| old_i.to_string());
                     tip.push_str(&format!("（覆盖原链接→{old_name}）"));
                 }
             }
-            self.cross_region = true;
             tip.push_str(&format!("（{dname}向跨区已开）"));
-            self.status_text = tip;
+            self.engine.set_status(tip);
         }
     }
 
     pub fn clear_links_at(&mut self, idx: usize) {
-        let lay = self.cur_layout_mut();
-        if idx >= lay.regions.len() {
-            return;
-        }
-        let name = lay.regions[idx].name.clone();
-        clear_region_links(&mut lay.regions, idx);
-        self.status_text = tr_fmt(self.ui_lang, "link_cleared", &[("name", &name)]);
+        let _ = self.engine.clear_region_links(idx);
     }
 
     pub fn open_feature_points(&mut self, idx: usize) {
-        if idx >= self.layouts.len() {
+        if idx >= self.engine.layouts().len() {
             return;
         }
-        let pts = self.layouts[idx].feature_points.clone();
+        let lang = self.engine.ui_lang();
+        let pts = self.engine.layouts()[idx].feature_points.clone();
         let tol = pts.first().map(|p| p.tol).unwrap_or(15);
         let hint = if self.image.is_none() {
-            tr(self.ui_lang, "fp_no_img").to_string()
+            tr(lang, "fp_no_img").to_string()
         } else {
             String::new()
         };
@@ -972,24 +741,32 @@ impl BagbuddyApp {
     }
 
     pub fn clear_feature_points(&mut self, idx: usize) {
-        if idx >= self.layouts.len() {
+        if idx >= self.engine.layouts().len() {
             return;
         }
-        let name = self.layouts[idx].name.clone();
-        if self.layouts[idx].feature_points.is_empty() {
-            self.status_text = tr_fmt(self.ui_lang, "fp_none", &[("name", &name)]);
+        let lang = self.engine.ui_lang();
+        let name = self.engine.layouts()[idx].name.clone();
+        if self.engine.layouts()[idx].feature_points.is_empty() {
+            self.engine
+                .set_status(tr_fmt(lang, "fp_none", &[("name", &name)]));
             return;
         }
-        self.layouts[idx].feature_points.clear();
+        self.engine.layouts_mut()[idx].feature_points.clear();
         self.save_active_profile();
-        self.status_text = tr_fmt(self.ui_lang, "fp_cleared_status", &[("name", &name)]);
+        self.engine
+            .set_status(tr_fmt(lang, "fp_cleared_status", &[("name", &name)]));
         self.mark_worker_dirty();
     }
 
     pub fn open_hotkey_dialog(&mut self) {
         self.hotkey_dlg = Some(HotkeyDialogState {
-            keys: self.hotkeys.clone(),
-            layout_keys: self.layouts.iter().map(|l| l.switch_key.clone()).collect(),
+            keys: self.engine.hotkeys().clone(),
+            layout_keys: self
+                .engine
+                .layouts()
+                .iter()
+                .map(|l| l.switch_key.clone())
+                .collect(),
             waiting: None,
             hint: String::new(),
         });
@@ -1012,50 +789,45 @@ impl BagbuddyApp {
                     .and_then(|s| s.to_str())
                     .unwrap_or("image")
                     .to_string();
-                self.status_text = fname;
+                self.engine.set_status(fname);
             }
             Err(e) => {
-                let msg = tr_fmt(self.ui_lang, "open_fail", &[("e", &e.to_string())]);
-                self.show_alert(tr(self.ui_lang, "open_title"), msg);
+                let lang = self.engine.ui_lang();
+                let msg = tr_fmt(lang, "open_fail", &[("e", &e.to_string())]);
+                self.show_alert(tr(lang, "open_title"), msg);
             }
         }
     }
 
     pub fn paste_clipboard_image(&mut self) {
+        let lang = self.engine.ui_lang();
         match platform::grab_clipboard_image() {
             Ok(Some(rgb)) => {
                 self.set_image(rgb);
-                self.status_text = tr(self.ui_lang, "from_clipboard").to_string();
+                self.engine.set_status(tr(lang, "from_clipboard"));
             }
             Ok(None) => {
-                self.show_alert(
-                    tr(self.ui_lang, "clip_title"),
-                    tr(self.ui_lang, "clip_empty"),
-                );
+                self.show_alert(tr(lang, "clip_title"), tr(lang, "clip_empty"));
             }
             Err(_) => {
-                self.show_alert(
-                    tr(self.ui_lang, "clip_title"),
-                    tr(self.ui_lang, "clip_fail"),
-                );
+                self.show_alert(tr(lang, "clip_title"), tr(lang, "clip_fail"));
             }
         }
     }
 
     pub fn set_image(&mut self, rgb: RgbImage) {
+        let size = Some((rgb.width(), rgb.height()));
         self.image = Some(rgb);
         self.texture = None;
         self.image_version = self.image_version.wrapping_add(1);
-        self.refresh_overlay();
+        self.engine.set_image_size(size);
         self.mark_worker_dirty();
     }
 
     pub fn use_image_resolution(&mut self) {
         let Some((w, h)) = self.img_size() else {
-            self.show_alert(
-                tr(self.ui_lang, "tip"),
-                tr(self.ui_lang, "need_screenshot"),
-            );
+            let lang = self.engine.ui_lang();
+            self.show_alert(tr(lang, "tip"), tr(lang, "need_screenshot"));
             return;
         };
         let lay = self.cur_layout_mut();
@@ -1066,10 +838,11 @@ impl BagbuddyApp {
     }
 
     pub fn begin_capture(&mut self, target: CaptureTarget) {
+        let lang = self.engine.ui_lang();
         self.capturing = Some(target);
         self.capture_started = Instant::now();
         self.capture_feedback = None;
-        self.status_text = tr(self.ui_lang, "capture_status").to_string();
+        self.engine.set_status(tr(lang, "capture_status"));
         self.mark_worker_dirty();
     }
 
@@ -1077,10 +850,11 @@ impl BagbuddyApp {
         if self.capturing.is_none() {
             return;
         }
+        let lang = self.engine.ui_lang();
         self.capturing = None;
-        let msg = tr(self.ui_lang, "capture_cancelled").to_string();
+        let msg = tr(lang, "capture_cancelled").to_string();
         self.capture_feedback = Some((false, msg.clone(), Instant::now()));
-        self.status_text = msg;
+        self.engine.set_status(msg);
         self.mark_worker_dirty();
     }
 
@@ -1101,60 +875,54 @@ impl BagbuddyApp {
 
         match &target {
             CaptureTarget::Hotkey(act) => {
-                self.hotkeys.insert(act.clone(), bound_sym.clone());
+                self.engine
+                    .hotkeys_mut()
+                    .insert(act.clone(), bound_sym.clone());
                 self.save_active_profile();
             }
             CaptureTarget::Layout(idx) => {
-                if *idx < self.layouts.len() {
-                    self.layouts[*idx].switch_key = bound_sym.clone();
+                if *idx < self.engine.layouts().len() {
+                    self.engine.layouts_mut()[*idx].switch_key = bound_sym.clone();
                     self.save_active_profile();
                 }
             }
         }
 
+        let lang = self.engine.ui_lang();
         let shown = if bound_sym.is_empty() {
-            tr(self.ui_lang, "capture_empty").to_string()
+            tr(lang, "capture_empty").to_string()
         } else {
             pretty_key(&bound_sym)
         };
-        let msg = tr_fmt(self.ui_lang, "capture_set", &[("key", &shown)]);
+        let msg = tr_fmt(lang, "capture_set", &[("key", &shown)]);
         self.capturing = None;
         self.capture_feedback = Some((true, msg.clone(), Instant::now()));
         self.recently_bound = Some((target, Instant::now()));
-        self.status_text = msg;
+        self.engine.set_status(msg);
         self.mark_worker_dirty();
     }
 
-    pub fn profile_payload(&self) -> ProfileConfig {
-        ProfileConfig {
-            layouts: self.layouts.clone(),
-            hotkeys: self.hotkeys.clone(),
-            cross_region: self.cross_region,
-        }
-    }
-
     pub fn save_active_profile(&mut self) {
-        let payload = self.profile_payload();
-        if config::save_profile(&self.app_dir, &self.active_config, &payload).is_ok() {
-            self.config_names = config::list_config_names(&self.app_dir);
-            self.config_combo_selected = self.active_config.clone();
-            self.status_text = tr_fmt(
-                self.ui_lang,
-                "saved_config",
-                &[("name", &self.active_config)],
-            );
+        if self.engine.save_profile().is_ok() {
+            self.config_names = self.engine.list_profiles();
+            let active = self.engine.active_config().to_string();
+            self.config_combo_selected = active.clone();
+            let lang = self.engine.ui_lang();
+            self.engine
+                .set_status(tr_fmt(lang, "saved_config", &[("name", &active)]));
         }
     }
 
     pub fn copy_json_to_clipboard(&mut self) {
-        if let Ok(text) = serde_json::to_string_pretty(&self.profile_payload()) {
+        if let Ok(text) = self.engine.export_json() {
             let _ = platform::copy_text_to_clipboard(&text);
-            self.status_text = tr(self.ui_lang, "copied").to_string();
+            let lang = self.engine.ui_lang();
+            self.engine.set_status(tr(lang, "copied"));
         }
     }
 
     pub fn export_json_dialog(&mut self) {
-        let default_name = format!("{}.json", self.active_config);
+        let default_name = format!("{}.json", self.engine.active_config());
         let picked = rfd::FileDialog::new()
             .set_file_name(&default_name)
             .add_filter("JSON", &["json"])
@@ -1162,142 +930,98 @@ impl BagbuddyApp {
         let Some(path) = picked else {
             return;
         };
-        if let Ok(text) = serde_json::to_string_pretty(&self.profile_payload()) {
+        if let Ok(text) = self.engine.export_json() {
             if std::fs::write(&path, text).is_ok() {
                 let fname = path
                     .file_name()
                     .and_then(|s| s.to_str())
                     .unwrap_or("config.json")
                     .to_string();
-                self.status_text = tr_fmt(self.ui_lang, "saved_file", &[("name", &fname)]);
+                let lang = self.engine.ui_lang();
+                self.engine
+                    .set_status(tr_fmt(lang, "saved_file", &[("name", &fname)]));
             }
         }
     }
 
     pub fn switch_to_config(&mut self, name: &str) {
-        let safe = config::safe_config_name(name);
-        match config::load_profile(&self.app_dir, &safe) {
-            Ok(profile) => {
-                self.active_config = safe.clone();
-                self.layouts = profile.layouts;
-                self.layout_i = 0;
-                self.cur = 0;
-                self.cell_index = 0;
-                self.hotkeys = profile.hotkeys;
-                self.cross_region = profile.cross_region;
-                config::write_active_config_name(&self.app_dir, &safe);
-                self.config_names = config::list_config_names(&self.app_dir);
-                self.config_combo_selected = safe.clone();
+        match self.engine.load_profile(name) {
+            Ok(()) => {
+                self.config_names = self.engine.list_profiles();
+                self.config_combo_selected = self.engine.active_config().to_string();
                 self.sync_region_buffers();
-                self.refresh_overlay();
                 self.mark_worker_dirty();
-                self.status_text = tr_fmt(self.ui_lang, "cfg_switched", &[("name", &safe)]);
             }
             Err(e) => {
-                let msg = tr_fmt(self.ui_lang, "cfg_read_fail", &[("e", &e)]);
-                self.show_alert(tr(self.ui_lang, "error"), msg);
+                let lang = self.engine.ui_lang();
+                let msg = tr_fmt(lang, "cfg_read_fail", &[("e", &e)]);
+                self.show_alert(tr(lang, "error"), msg);
             }
         }
     }
 
     pub fn create_new_config_file(&mut self, name: &str) {
-        let safe = config::safe_config_name(name);
-        let payload = ProfileConfig {
-            layouts: vec![Layout::default()],
-            hotkeys: default_hotkeys(),
-            cross_region: false,
-        };
-        match config::save_profile(&self.app_dir, &safe, &payload) {
-            Ok(()) => self.switch_to_config(&safe),
+        match self.engine.create_new_profile(name) {
+            Ok(()) => {
+                self.config_names = self.engine.list_profiles();
+                self.config_combo_selected = self.engine.active_config().to_string();
+                self.sync_region_buffers();
+                self.mark_worker_dirty();
+            }
             Err(e) => {
-                let msg = tr_fmt(self.ui_lang, "cfg_create_fail", &[("e", &e)]);
-                self.show_alert(tr(self.ui_lang, "error"), msg);
+                let lang = self.engine.ui_lang();
+                let msg = tr_fmt(lang, "cfg_create_fail", &[("e", &e)]);
+                self.show_alert(tr(lang, "error"), msg);
             }
         }
     }
 
     pub fn perform_save_as(&mut self, name: &str) {
-        let safe = config::safe_config_name(name);
-        self.active_config = safe.clone();
-        let payload = self.profile_payload();
-        match config::save_profile(&self.app_dir, &safe, &payload) {
-            Ok(()) => {
-                self.config_names = config::list_config_names(&self.app_dir);
-                self.config_combo_selected = safe.clone();
-                self.status_text = tr_fmt(self.ui_lang, "cfg_saved_as", &[("name", &safe)]);
+        match self.engine.save_profile_as(name) {
+            Ok(safe) => {
+                self.config_names = self.engine.list_profiles();
+                self.config_combo_selected = safe;
             }
             Err(e) => {
-                let msg = tr_fmt(self.ui_lang, "cfg_save_fail", &[("e", &e)]);
-                self.show_alert(tr(self.ui_lang, "error"), msg);
+                let lang = self.engine.ui_lang();
+                let msg = tr_fmt(lang, "cfg_save_fail", &[("e", &e)]);
+                self.show_alert(tr(lang, "error"), msg);
             }
         }
     }
 
     pub fn perform_delete_config(&mut self, name: &str) {
-        match config::delete_profile(&self.app_dir, name) {
-            Ok(()) => {
-                let remain = config::list_config_names(&self.app_dir);
-                self.config_names = remain.clone();
-                if let Some(first) = remain.first() {
-                    self.switch_to_config(first);
-                }
+        match self.engine.delete_profile_by_name(name) {
+            Ok(remain) => {
+                self.config_names = remain;
+                self.config_combo_selected = self.engine.active_config().to_string();
+                self.sync_region_buffers();
+                self.mark_worker_dirty();
             }
             Err(e) => {
-                let msg = tr_fmt(self.ui_lang, "cfg_del_fail", &[("e", &e)]);
-                self.show_alert(tr(self.ui_lang, "error"), msg);
+                let lang = self.engine.ui_lang();
+                let msg = tr_fmt(lang, "cfg_del_fail", &[("e", &e)]);
+                self.show_alert(tr(lang, "error"), msg);
             }
         }
     }
 
     pub fn move_to_current(&mut self) {
-        let img_size = self.img_size();
-        let (next_idx, sx, sy, lay_name, reg_name) = {
-            let lay = self.cur_layout();
-            let reg = self.cur_region();
-            let res = compute_region(reg);
-            if res.points.is_empty() {
-                return;
-            }
-            let idx = self.cell_index % res.points.len();
-            let pt = res.points[idx];
-            let (sx, sy) = lay.image_to_screen(pt[0], pt[1], img_size);
-            (idx, sx, sy, lay.name.clone(), res.name)
-        };
-        self.cell_index = next_idx;
-        platform::send_cursor(sx, sy);
-        self.status_text = format!(
-            "{lay_name}/{reg_name}  #{}  屏({sx},{sy})",
-            self.cell_index
-        );
-        if !self.mouse_on && self.overlay_on {
-            self.overlay.pin_top();
-        }
+        let _ = self.engine.move_to_current();
     }
 
     pub fn step_cell(&mut self, dcol: isize, drow: isize) {
-        let outcome = step_navigation(
-            &self.cur_layout().regions,
-            self.cur,
-            self.cell_index,
-            self.cross_region,
-            dcol,
-            drow,
-        );
-        match outcome {
-            StepOutcome::Moved {
-                region_idx,
-                cell_index,
-                switched_region,
-            } => {
-                self.cur = region_idx;
-                self.cell_index = cell_index;
-                if switched_region {
-                    self.sync_region_buffers();
-                    self.refresh_overlay();
-                }
-                self.move_to_current();
+        let outcome = self.engine.step(dcol, drow);
+        if let StepOutcome::Moved {
+            switched_region, ..
+        } = outcome
+        {
+            if switched_region {
+                self.sync_region_buffers();
             }
-            StepOutcome::BlockedAtEdge | StepOutcome::Empty => {}
+            if !self.engine.is_mouse_active() {
+                let _ = self.engine.move_to_current();
+            }
         }
     }
 
@@ -1340,7 +1064,7 @@ impl BagbuddyApp {
             _ => {}
         }
 
-        if !self.mouse_on {
+        if !self.engine.is_mouse_active() {
             return;
         }
 
@@ -1361,7 +1085,7 @@ impl BagbuddyApp {
                 self.move_to_current();
             }
             "cell_home" => {
-                self.cell_index = 0;
+                self.engine.set_cell_index(0);
                 self.move_to_current();
             }
             _ => {}
@@ -1369,19 +1093,23 @@ impl BagbuddyApp {
     }
 
     fn drain_worker_events(&mut self) {
-        while let Ok(ev) = self.worker_rx.try_recv() {
+        while let Some(ev) = self.engine.try_recv_worker_event() {
             match ev {
                 WorkerEvent::Action(act) => self.dispatch_action(&act),
                 WorkerEvent::SwitchLayout(idx) => {
-                    if idx < self.layouts.len() {
+                    if idx < self.engine.layouts().len() {
                         self.switch_layout(idx);
                     }
                 }
                 WorkerEvent::FeatureSwitchLayout(idx) => {
-                    if idx < self.layouts.len() && idx != self.layout_i {
-                        let name = self.layouts[idx].name.clone();
+                    if idx < self.engine.layouts().len()
+                        && idx != self.engine.current_layout_index()
+                    {
+                        let name = self.engine.layouts()[idx].name.clone();
                         self.switch_layout(idx);
-                        self.status_text = tr_fmt(self.ui_lang, "fp_match", &[("name", &name)]);
+                        let lang = self.engine.ui_lang();
+                        self.engine
+                            .set_status(tr_fmt(lang, "fp_match", &[("name", &name)]));
                     }
                 }
             }
@@ -1400,10 +1128,11 @@ impl BagbuddyApp {
             return;
         }
 
+        let lang = self.engine.ui_lang();
         if let Some(ref mut dlg) = self.feature_dlg {
             if dlg.pick_on && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 dlg.pick_on = false;
-                dlg.hint = tr(self.ui_lang, "fp_stopped").to_string();
+                dlg.hint = tr(lang, "fp_stopped").to_string();
                 dlg.hint_color = egui::Color32::from_rgb(0x66, 0x66, 0x66);
                 return;
             }
@@ -1534,9 +1263,7 @@ impl eframe::App for BagbuddyApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.save_active_profile();
         platform::set_process_priority(false);
-        self.overlay.hide();
-        if let Some(ref mut w) = self.workers {
-            w.stop();
-        }
+        self.engine.set_overlay(false);
+        self.engine.stop_workers();
     }
 }

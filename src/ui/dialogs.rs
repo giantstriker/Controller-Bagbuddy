@@ -49,9 +49,10 @@ fn render_feature_dialog(app: &mut BagbuddyApp, ctx: &egui::Context) {
     let Some(mut dlg) = app.feature_dlg.take() else {
         return;
     };
-    let lang = app.ui_lang;
+    let lang = app.engine.ui_lang();
     let lay_name = app
-        .layouts
+        .engine
+        .layouts()
         .get(dlg.layout_idx)
         .map(|l| l.name.clone())
         .unwrap_or_default();
@@ -129,7 +130,7 @@ fn render_feature_dialog(app: &mut BagbuddyApp, ctx: &egui::Context) {
                     } else if app.image.is_none() {
                         need_img_alert = true;
                     } else {
-                        if app.layout_i != dlg.layout_idx {
+                        if app.engine.current_layout_index() != dlg.layout_idx {
                             switch_to_layout = Some(dlg.layout_idx);
                         }
                         dlg.pick_on = true;
@@ -217,7 +218,7 @@ fn render_link_dialog(app: &mut BagbuddyApp, ctx: &egui::Context) {
     let Some(mut dlg) = app.link_dlg.take() else {
         return;
     };
-    let lang = app.ui_lang;
+    let lang = app.engine.ui_lang();
     let regs = app.cur_layout().regions.clone();
     if dlg.src_idx >= regs.len() || dlg.choices.is_empty() {
         return;
@@ -267,8 +268,8 @@ fn render_hotkey_dialog(app: &mut BagbuddyApp, ctx: &egui::Context) {
     let Some(mut dlg) = app.hotkey_dlg.take() else {
         return;
     };
-    let lang = app.ui_lang;
-    let layout_names: Vec<String> = app.layouts.iter().map(|l| l.name.clone()).collect();
+    let lang = app.engine.ui_lang();
+    let layout_names: Vec<String> = app.engine.layouts().iter().map(|l| l.name.clone()).collect();
 
     let mut open = true;
     let mut do_save = false;
@@ -423,7 +424,7 @@ fn render_switcher_window(app: &mut BagbuddyApp, ctx: &egui::Context) {
     if !app.switcher_open {
         return;
     }
-    let lang = app.ui_lang;
+    let lang = app.engine.ui_lang();
     let mut open = app.switcher_open;
     let mut clicked_idx: Option<usize> = None;
 
@@ -436,8 +437,8 @@ fn render_switcher_window(app: &mut BagbuddyApp, ctx: &egui::Context) {
                 RichText::new(tr(lang, "switcher_tip")).color(Color32::from_rgb(0x55, 0x55, 0x55)),
             );
             ui.add_space(4.0);
-            for (i, lay) in app.layouts.iter().enumerate() {
-                let on = i == app.layout_i;
+            for (i, lay) in app.engine.layouts().iter().enumerate() {
+                let on = i == app.engine.current_layout_index();
                 let pk = pretty_key(&lay.switch_key);
                 let txt = if pk.is_empty() {
                     lay.name.clone()

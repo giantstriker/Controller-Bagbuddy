@@ -42,7 +42,7 @@ pub fn hotkey_chip_button(
     min_size: egui::Vec2,
     font_size: Option<f32>,
 ) -> egui::Response {
-    let lang = app.ui_lang;
+    let lang = app.engine.ui_lang();
     let is_cap = app.capturing.as_ref() == Some(target);
     let is_recent = app
         .recently_bound
