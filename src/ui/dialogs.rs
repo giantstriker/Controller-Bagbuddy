@@ -1,18 +1,17 @@
-//! 浮动对话框与模态弹窗渲染模块：特征色点、区域链接、全部快捷键、悬浮界面切换器与确认/输入模态框。
+//! 浮动对话框渲染模块：特征色点、区域链接、全部快捷键与悬浮界面切换器。
 
 use crate::app::{BagbuddyApp, CaptureTarget, ModalDialog};
-use crate::config;
 use crate::i18n::{tr, tr_fmt};
 use crate::keys::{default_hotkeys, hotkey_action_title, norm_keysym, pretty_key};
 use egui::{Color32, RichText, ScrollArea};
 
-/// 渲染所有打开中的非模态窗口与居中模态弹窗。
+/// 渲染所有打开中的浮动窗口及居中模态弹窗。
 pub fn render(app: &mut BagbuddyApp, ctx: &egui::Context) {
     render_feature_dialog(app, ctx);
     render_link_dialog(app, ctx);
     render_hotkey_dialog(app, ctx);
     render_switcher_window(app, ctx);
-    render_modal(app, ctx);
+    crate::ui::modals::render(app, ctx);
 }
 
 fn render_feature_dialog(app: &mut BagbuddyApp, ctx: &egui::Context) {
@@ -108,7 +107,10 @@ fn render_feature_dialog(app: &mut BagbuddyApp, ctx: &egui::Context) {
                     }
                 }
                 if cols[1]
-                    .add_sized([cols[1].available_width(), 24.0], egui::Button::new(tr(lang, "fp_del_sel")))
+                    .add_sized(
+                        [cols[1].available_width(), 24.0],
+                        egui::Button::new(tr(lang, "fp_del_sel")),
+                    )
                     .clicked()
                 {
                     if let Some(sel) = dlg.selected {
@@ -119,7 +121,10 @@ fn render_feature_dialog(app: &mut BagbuddyApp, ctx: &egui::Context) {
                     }
                 }
                 if cols[2]
-                    .add_sized([cols[2].available_width(), 24.0], egui::Button::new(tr(lang, "fp_clear")))
+                    .add_sized(
+                        [cols[2].available_width(), 24.0],
+                        egui::Button::new(tr(lang, "fp_clear")),
+                    )
                     .clicked()
                     && !dlg.points.is_empty()
                 {
@@ -138,7 +143,10 @@ fn render_feature_dialog(app: &mut BagbuddyApp, ctx: &egui::Context) {
                     should_save = true;
                 }
                 if cols[1]
-                    .add_sized([cols[1].available_width(), 26.0], egui::Button::new(tr(lang, "cancel")))
+                    .add_sized(
+                        [cols[1].available_width(), 26.0],
+                        egui::Button::new(tr(lang, "cancel")),
+                    )
                     .clicked()
                 {
                     should_cancel = true;
@@ -281,42 +289,45 @@ fn render_hotkey_dialog(app: &mut BagbuddyApp, ctx: &egui::Context) {
                     for &(gkey, acts) in groups {
                         ui.add_space(4.0);
                         ui.label(RichText::new(tr(lang, gkey)).strong());
-                        egui::Grid::new(gkey).num_columns(3).spacing([8.0, 4.0]).show(ui, |ui| {
-                            for &act in acts {
-                                ui.label(hotkey_action_title(lang, act));
-                                let waiting =
-                                    dlg.waiting == Some(CaptureTarget::Hotkey(act.to_string()));
-                                let key_txt = if waiting {
-                                    tr(lang, "press_key").to_string()
-                                } else {
-                                    let p = pretty_key(
-                                        dlg.keys.get(act).map(|s| s.as_str()).unwrap_or(""),
-                                    );
-                                    if p.is_empty() {
-                                        tr(lang, "hk_dlg_unset").to_string()
+                        egui::Grid::new(gkey)
+                            .num_columns(3)
+                            .spacing([8.0, 4.0])
+                            .show(ui, |ui| {
+                                for &act in acts {
+                                    ui.label(hotkey_action_title(lang, act));
+                                    let waiting = dlg.waiting
+                                        == Some(CaptureTarget::Hotkey(act.to_string()));
+                                    let key_txt = if waiting {
+                                        tr(lang, "press_key").to_string()
                                     } else {
-                                        p
+                                        let p = pretty_key(
+                                            dlg.keys.get(act).map(|s| s.as_str()).unwrap_or(""),
+                                        );
+                                        if p.is_empty() {
+                                            tr(lang, "hk_dlg_unset").to_string()
+                                        } else {
+                                            p
+                                        }
+                                    };
+                                    let bg = if waiting {
+                                        Color32::from_rgb(0xFF, 0xF5, 0x9D)
+                                    } else {
+                                        Color32::from_rgb(0xF5, 0xF5, 0xF5)
+                                    };
+                                    egui::Frame::NONE
+                                        .fill(bg)
+                                        .inner_margin(egui::Margin::symmetric(8, 2))
+                                        .show(ui, |ui| {
+                                            ui.set_min_width(90.0);
+                                            ui.label(key_txt);
+                                        });
+                                    if ui.button(tr(lang, "hk_dlg_change")).clicked() {
+                                        dlg.waiting = Some(CaptureTarget::Hotkey(act.to_string()));
+                                        dlg.hint = tr(lang, "hk_listening").to_string();
                                     }
-                                };
-                                let bg = if waiting {
-                                    Color32::from_rgb(0xFF, 0xF5, 0x9D)
-                                } else {
-                                    Color32::from_rgb(0xF5, 0xF5, 0xF5)
-                                };
-                                egui::Frame::NONE
-                                    .fill(bg)
-                                    .inner_margin(egui::Margin::symmetric(8, 2))
-                                    .show(ui, |ui| {
-                                        ui.set_min_width(90.0);
-                                        ui.label(key_txt);
-                                    });
-                                if ui.button(tr(lang, "hk_dlg_change")).clicked() {
-                                    dlg.waiting = Some(CaptureTarget::Hotkey(act.to_string()));
-                                    dlg.hint = tr(lang, "hk_listening").to_string();
+                                    ui.end_row();
                                 }
-                                ui.end_row();
-                            }
-                        });
+                            });
                     }
 
                     ui.add_space(6.0);
@@ -443,402 +454,5 @@ fn render_switcher_window(app: &mut BagbuddyApp, ctx: &egui::Context) {
     app.switcher_open = open;
     if let Some(idx) = clicked_idx {
         app.switch_layout(idx);
-    }
-}
-
-fn render_modal(app: &mut BagbuddyApp, ctx: &egui::Context) {
-    let Some(mut modal) = app.modal.take() else {
-        return;
-    };
-    let lang = app.ui_lang;
-    let mut keep = true;
-
-    match &mut modal {
-        ModalDialog::Alert { title, message } => {
-            egui::Window::new(title.as_str())
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    ui.label(message.as_str());
-                    ui.add_space(8.0);
-                    if ui.button(tr(lang, "ok")).clicked() {
-                        keep = false;
-                    }
-                });
-        }
-        ModalDialog::RenameLayout { idx, buf } => {
-            let idx = *idx;
-            let mut commit = false;
-            egui::Window::new(tr(lang, "rename_layout"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    ui.label(tr(lang, "rename_prompt"));
-                    let resp = ui.text_edit_singleline(buf);
-                    if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        commit = true;
-                    }
-                    ui.horizontal(|ui| {
-                        if ui.button(tr(lang, "ok")).clicked() {
-                            commit = true;
-                        }
-                        if ui.button(tr(lang, "cancel")).clicked() {
-                            keep = false;
-                        }
-                    });
-                });
-            if commit {
-                let name = buf.trim().to_string();
-                if name.is_empty() {
-                    app.modal = Some(ModalDialog::Alert {
-                        title: tr(lang, "tip").to_string(),
-                        message: tr(lang, "name_empty").to_string(),
-                    });
-                    return;
-                }
-                if let Some(lay) = app.layouts.get_mut(idx) {
-                    lay.name = name.clone();
-                    app.save_active_profile();
-                    app.status_text = tr_fmt(lang, "renamed", &[("name", &name)]);
-                    app.refresh_overlay();
-                    app.mark_worker_dirty();
-                }
-                keep = false;
-            }
-        }
-        ModalDialog::RenameRegion { idx, buf } => {
-            let idx = *idx;
-            let mut commit = false;
-            egui::Window::new(tr(lang, "rename_region"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    ui.label(tr(lang, "rename_prompt"));
-                    let resp = ui.text_edit_singleline(buf);
-                    if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        commit = true;
-                    }
-                    ui.horizontal(|ui| {
-                        if ui.button(tr(lang, "ok")).clicked() {
-                            commit = true;
-                        }
-                        if ui.button(tr(lang, "cancel")).clicked() {
-                            keep = false;
-                        }
-                    });
-                });
-            if commit {
-                let name = buf.trim().to_string();
-                if name.is_empty() {
-                    app.modal = Some(ModalDialog::Alert {
-                        title: tr(lang, "tip").to_string(),
-                        message: tr(lang, "name_empty").to_string(),
-                    });
-                    return;
-                }
-                if let Some(r) = app.cur_layout_mut().regions.get_mut(idx) {
-                    r.name = name;
-                    app.save_active_profile();
-                    app.refresh_overlay();
-                }
-                keep = false;
-            }
-        }
-        ModalDialog::ConfirmNewBox { w, h, old_rect } => {
-            let (w, h, old) = (*w, *h, *old_rect);
-            let mut decision: Option<bool> = None;
-            egui::Window::new(tr(lang, "confirm_box"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    ui.label(tr_fmt(
-                        lang,
-                        "confirm_box_msg",
-                        &[("w", &format!("{w:.0}")), ("h", &format!("{h:.0}"))],
-                    ));
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        if ui.button(tr(lang, "yes")).clicked() {
-                            decision = Some(true);
-                        }
-                        if ui.button(tr(lang, "no")).clicked() {
-                            decision = Some(false);
-                        }
-                    });
-                });
-            if let Some(ok) = decision {
-                if ok {
-                    app.cur_region_mut().auto_fill_cell_size();
-                    app.status_text = tr_fmt(
-                        lang,
-                        "box_ok",
-                        &[("w", &format!("{w:.0}")), ("h", &format!("{h:.0}"))],
-                    );
-                } else {
-                    app.cur_region_mut().set_rect(old.0, old.1, old.2, old.3);
-                    app.status_text = tr(lang, "box_cancel").to_string();
-                }
-                app.refresh_overlay();
-                keep = false;
-            }
-        }
-        ModalDialog::ConfirmClearFeatures => {
-            let mut decision: Option<bool> = None;
-            egui::Window::new(tr(lang, "confirm"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    ui.label(tr(lang, "fp_clear_confirm"));
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        if ui.button(tr(lang, "yes")).clicked() {
-                            decision = Some(true);
-                        }
-                        if ui.button(tr(lang, "no")).clicked() {
-                            decision = Some(false);
-                        }
-                    });
-                });
-            if let Some(ok) = decision {
-                if ok {
-                    if let Some(ref mut dlg) = app.feature_dlg {
-                        dlg.points.clear();
-                        dlg.selected = None;
-                    }
-                }
-                keep = false;
-            }
-        }
-        ModalDialog::SwitchConfigInput { buf } => {
-            let list_str = app.config_names.join(", ");
-            let prompt = tr_fmt(
-                lang,
-                "cfg_switch_prompt",
-                &[("cur", &app.active_config), ("list", &list_str)],
-            );
-            let mut commit = false;
-            egui::Window::new(tr(lang, "cfg_switch_title"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    ui.label(prompt);
-                    let resp = ui.text_edit_singleline(buf);
-                    if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        commit = true;
-                    }
-                    ui.horizontal(|ui| {
-                        if ui.button(tr(lang, "ok")).clicked() {
-                            commit = true;
-                        }
-                        if ui.button(tr(lang, "cancel")).clicked() {
-                            keep = false;
-                        }
-                    });
-                });
-            if commit {
-                let target = config::safe_config_name(buf);
-                if target == app.active_config {
-                    keep = false;
-                } else if !app.config_names.contains(&target) {
-                    app.modal = Some(ModalDialog::Alert {
-                        title: tr(lang, "tip").to_string(),
-                        message: tr_fmt(lang, "cfg_missing", &[("name", &target)]),
-                    });
-                    return;
-                } else {
-                    app.modal = Some(ModalDialog::ConfirmSwitchSave { target });
-                    return;
-                }
-            }
-        }
-        ModalDialog::ConfirmSwitchSave { target } => {
-            let target_c = target.clone();
-            let mut decision: Option<bool> = None;
-            egui::Window::new(tr(lang, "cfg_switch_title"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    ui.label(tr_fmt(
-                        lang,
-                        "cfg_switch_save",
-                        &[("name", &app.active_config)],
-                    ));
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        if ui.button(tr(lang, "yes")).clicked() {
-                            decision = Some(true);
-                        }
-                        if ui.button(tr(lang, "no")).clicked() {
-                            decision = Some(false);
-                        }
-                    });
-                });
-            if let Some(save_first) = decision {
-                if save_first {
-                    app.save_active_profile();
-                }
-                app.switch_to_config(&target_c);
-                keep = false;
-            }
-        }
-        ModalDialog::NewConfigInput { buf } => {
-            let mut commit = false;
-            egui::Window::new(tr(lang, "cfg_new_title"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    ui.label(tr(lang, "cfg_new_name_prompt"));
-                    let resp = ui.text_edit_singleline(buf);
-                    if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        commit = true;
-                    }
-                    ui.horizontal(|ui| {
-                        if ui.button(tr(lang, "ok")).clicked() {
-                            commit = true;
-                        }
-                        if ui.button(tr(lang, "cancel")).clicked() {
-                            keep = false;
-                        }
-                    });
-                });
-            if commit {
-                let safe = config::safe_config_name(buf);
-                if config::config_path(&app.app_dir, &safe).is_file() {
-                    app.modal = Some(ModalDialog::Alert {
-                        title: tr(lang, "tip").to_string(),
-                        message: tr_fmt(lang, "cfg_exists", &[("name", &safe)]),
-                    });
-                    return;
-                }
-                app.modal = Some(ModalDialog::ConfirmNewSave { new_name: safe });
-                return;
-            }
-        }
-        ModalDialog::ConfirmNewSave { new_name } => {
-            let target = new_name.clone();
-            let mut decision: Option<bool> = None;
-            egui::Window::new(tr(lang, "cfg_new_title"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    ui.label(tr_fmt(
-                        lang,
-                        "cfg_new_save",
-                        &[("name", &app.active_config)],
-                    ));
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        if ui.button(tr(lang, "yes")).clicked() {
-                            decision = Some(true);
-                        }
-                        if ui.button(tr(lang, "no")).clicked() {
-                            decision = Some(false);
-                        }
-                    });
-                });
-            if let Some(save_first) = decision {
-                if save_first {
-                    app.save_active_profile();
-                }
-                app.create_new_config_file(&target);
-                keep = false;
-            }
-        }
-        ModalDialog::SaveAsInput { buf } => {
-            let mut commit = false;
-            egui::Window::new(tr(lang, "cfg_save_as_title"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    ui.label(tr(lang, "cfg_new_name_prompt"));
-                    let resp = ui.text_edit_singleline(buf);
-                    if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        commit = true;
-                    }
-                    ui.horizontal(|ui| {
-                        if ui.button(tr(lang, "ok")).clicked() {
-                            commit = true;
-                        }
-                        if ui.button(tr(lang, "cancel")).clicked() {
-                            keep = false;
-                        }
-                    });
-                });
-            if commit {
-                let safe = config::safe_config_name(buf);
-                if safe != app.active_config && config::config_path(&app.app_dir, &safe).is_file() {
-                    app.modal = Some(ModalDialog::ConfirmSaveAsOverwrite { new_name: safe });
-                    return;
-                }
-                app.perform_save_as(&safe);
-                keep = false;
-            }
-        }
-        ModalDialog::ConfirmSaveAsOverwrite { new_name } => {
-            let target = new_name.clone();
-            let mut decision: Option<bool> = None;
-            egui::Window::new(tr(lang, "cfg_save_as_title"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    ui.label(tr_fmt(lang, "cfg_overwrite", &[("name", &target)]));
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        if ui.button(tr(lang, "yes")).clicked() {
-                            decision = Some(true);
-                        }
-                        if ui.button(tr(lang, "no")).clicked() {
-                            decision = Some(false);
-                        }
-                    });
-                });
-            if let Some(ok) = decision {
-                if ok {
-                    app.perform_save_as(&target);
-                }
-                keep = false;
-            }
-        }
-        ModalDialog::ConfirmDeleteConfig { name } => {
-            let target = name.clone();
-            let mut decision: Option<bool> = None;
-            egui::Window::new(tr(lang, "cfg_del_title"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    ui.label(tr_fmt(lang, "cfg_del_confirm", &[("name", &target)]));
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        if ui.button(tr(lang, "yes")).clicked() {
-                            decision = Some(true);
-                        }
-                        if ui.button(tr(lang, "no")).clicked() {
-                            decision = Some(false);
-                        }
-                    });
-                });
-            if let Some(ok) = decision {
-                if ok {
-                    app.perform_delete_config(&target);
-                }
-                keep = false;
-            }
-        }
-    }
-
-    if keep {
-        app.modal = Some(modal);
     }
 }

@@ -2,9 +2,9 @@
 
 use crate::app::{BagbuddyApp, CaptureTarget};
 use crate::i18n::{tr, tr_fmt};
-use crate::keys::{hotkey_action_title, hotkey_short_title, pretty_key, BOTTOM_BAR_HOTKEY_ACTIONS};
+use crate::keys::{hotkey_action_title, hotkey_short_title, BOTTOM_BAR_HOTKEY_ACTIONS};
 use crate::model::{preset_name_for, RES_PRESETS};
-use crate::ui::left_panel::chip_colors;
+use crate::ui::hotkey_chip_button;
 use egui::{Color32, RichText, Ui};
 
 /// 渲染底部工具栏（三列：启用控制、目标分辨率、常用快捷键条）。
@@ -38,7 +38,9 @@ pub fn render(app: &mut BagbuddyApp, ui: &mut Ui) {
                     app.toggle_active();
                 }
 
-                if ui.checkbox(&mut app.draw_border, tr(lang, "draw_border")).changed() && app.mouse_on {
+                if ui.checkbox(&mut app.draw_border, tr(lang, "draw_border")).changed()
+                    && app.mouse_on
+                {
                     let on = app.draw_border;
                     app.set_overlay(on);
                 }
@@ -60,7 +62,10 @@ pub fn render(app: &mut BagbuddyApp, ui: &mut Ui) {
                 .width(190.0)
                 .show_ui(ui, |ui| {
                     for &(name, pw, ph) in RES_PRESETS {
-                        if ui.selectable_label(name == current_preset, name).clicked() && pw > 0 && ph > 0 {
+                        if ui.selectable_label(name == current_preset, name).clicked()
+                            && pw > 0
+                            && ph > 0
+                        {
                             chosen_preset = Some((pw, ph));
                         }
                     }
@@ -142,34 +147,17 @@ pub fn render(app: &mut BagbuddyApp, ui: &mut Ui) {
                         ui.horizontal(|ui| {
                             ui.label(hotkey_short_title(lang, act));
                             let target = CaptureTarget::Hotkey(act.to_string());
-                            let is_cap = app.capturing.as_ref() == Some(&target);
-                            let is_recent = app
-                                .recently_bound
-                                .as_ref()
-                                .map(|(t, _)| t == &target)
-                                .unwrap_or(false);
-                            let key_txt = if is_cap {
-                                tr(lang, "press_key").to_string()
-                            } else {
-                                let raw = app.hotkeys.get(act).map(|s| s.as_str()).unwrap_or("");
-                                let p = pretty_key(raw);
-                                if p.is_empty() {
-                                    tr(lang, "unset").to_string()
-                                } else {
-                                    p
-                                }
-                            };
-                            let (kbg, kfg) = chip_colors(
-                                is_cap,
-                                is_recent,
-                                app.capture_started.elapsed().as_millis(),
-                            );
-                            let mut btn = egui::Button::new(RichText::new(key_txt).color(kfg))
-                                .min_size(egui::vec2(46.0, 22.0));
-                            if let Some(bg) = kbg {
-                                btn = btn.fill(bg);
-                            }
-                            if ui.add(btn).clicked() {
+                            let raw = app.hotkeys.get(act).map(|s| s.as_str()).unwrap_or("");
+                            if hotkey_chip_button(
+                                ui,
+                                app,
+                                &target,
+                                raw,
+                                egui::vec2(46.0, 22.0),
+                                None,
+                            )
+                            .clicked()
+                            {
                                 to_capture = Some(act.to_string());
                             }
                         });

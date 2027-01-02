@@ -78,23 +78,25 @@ pub fn render(app: &mut BagbuddyApp, ctx: &egui::Context, ui: &mut Ui) {
 
     handle_canvas_pointer(app, &response, &screen_to_img);
 
-    let regions = app.cur_layout().regions.clone();
-    for (i, reg) in regions.iter().enumerate() {
-        let active = i == app.cur;
-        let color = if active { COLOR_ACTIVE } else { COLOR_INACTIVE };
-        draw_region(
-            &painter,
-            reg,
-            color,
-            active,
-            i,
-            app.cell_index,
-            scale,
-            &img_to_screen,
-        );
-    }
+    {
+        let regions = &app.cur_layout().regions;
+        for (i, reg) in regions.iter().enumerate() {
+            let active = i == app.cur;
+            let color = if active { COLOR_ACTIVE } else { COLOR_INACTIVE };
+            draw_region(
+                &painter,
+                reg,
+                color,
+                active,
+                i,
+                app.cell_index,
+                scale,
+                &img_to_screen,
+            );
+        }
 
-    draw_link_arrows(&painter, &regions, scale, &img_to_screen);
+        draw_link_arrows(&painter, regions, scale, &img_to_screen);
+    }
 
     if let Some(ref dlg) = app.feature_dlg {
         if app.image.is_some() {
@@ -374,17 +376,11 @@ fn draw_region(
     scale: f64,
     img_to_screen: &impl Fn(f64, f64) -> Pos2,
 ) {
-    let res = compute_region(reg);
     let p1 = img_to_screen(reg.rx1, reg.ry1);
     let p2 = img_to_screen(reg.rx2, reg.ry2);
     let s = scale.max(0.05) as f32;
     let border_w = ((if active { 3.0 } else { 1.0 }) * s.max(0.35)).round().max(1.0);
     let font_px = (12.0 * s.max(0.55)).max(9.0);
-    let dash_len = (3.0 * s.max(0.4)).max(2.0);
-    let r_outer = (6.0 * s).max(3.0);
-    let r_inner = (3.0 * s).max(1.5);
-    let handle = (4.0 * s).max(2.5);
-    let sel_w = (2.0 * s.max(0.5)).round().max(1.0);
 
     let box_rect = Rect::from_two_pos(p1, p2);
     painter.rect_stroke(box_rect, 0.0, Stroke::new(border_w, color), egui::StrokeKind::Middle);
@@ -399,6 +395,13 @@ fn draw_region(
     if !active {
         return;
     }
+
+    let res = compute_region(reg);
+    let dash_len = (3.0 * s.max(0.4)).max(2.0);
+    let r_outer = (6.0 * s).max(3.0);
+    let r_inner = (3.0 * s).max(1.5);
+    let handle = (4.0 * s).max(2.5);
+    let sel_w = (2.0 * s.max(0.5)).round().max(1.0);
 
     for c in 1..res.cols {
         let xx = reg.rx1 + c as f64 * res.step_x;
