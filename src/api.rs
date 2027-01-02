@@ -9,6 +9,7 @@ use crate::model::{
 };
 use crate::overlay::{OverlaySnapshot, ScreenOverlay};
 use crate::platform;
+use crate::trajectory::{MouseMotionConfig, MouseTrajectoryMode};
 use crate::workers::{match_layout_features, BackgroundWorkers, WorkerEvent, WorkerSharedState};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -44,6 +45,7 @@ pub struct BagbuddyEngine {
     cell_index: usize,
     hotkeys: BTreeMap<String, String>,
     cross_region: bool,
+    mouse_motion: MouseMotionConfig,
     global_lock: bool,
     mouse_active: bool,
     overlay_active: bool,
@@ -97,6 +99,7 @@ impl BagbuddyEngine {
             cell_index: 0,
             hotkeys: normalized.hotkeys,
             cross_region: normalized.cross_region,
+            mouse_motion: normalized.mouse_motion,
             global_lock: true,
             mouse_active: false,
             overlay_active: false,
@@ -182,7 +185,24 @@ impl BagbuddyEngine {
             layouts: self.layouts.clone(),
             hotkeys: self.hotkeys.clone(),
             cross_region: self.cross_region,
+            mouse_motion: self.mouse_motion,
         }
+    }
+
+    pub fn mouse_motion_config(&self) -> MouseMotionConfig {
+        self.mouse_motion
+    }
+
+    pub fn set_mouse_motion_config(&mut self, motion_config: MouseMotionConfig) {
+        self.mouse_motion = motion_config.sanitized();
+    }
+
+    pub fn set_trajectory_mode(&mut self, trajectory_mode: MouseTrajectoryMode) {
+        self.mouse_motion.mode = trajectory_mode;
+    }
+
+    pub fn set_landing_jitter_px(&mut self, jitter_radius_px: u8) {
+        self.mouse_motion.landing_jitter_px = jitter_radius_px.min(32);
     }
 
     pub fn export_json(&self) -> Result<String, String> {
@@ -200,6 +220,7 @@ impl BagbuddyEngine {
         self.cell_index = 0;
         self.hotkeys = profile.hotkeys;
         self.cross_region = profile.cross_region;
+        self.mouse_motion = profile.mouse_motion.sanitized();
         config::write_active_config_name(&self.app_dir, &safe_name);
         self.ensure_valid_indices();
         self.refresh_overlay();
@@ -415,7 +436,7 @@ impl BagbuddyEngine {
             }
             if let Some((screen_x, screen_y)) = self.current_screen_point() {
                 if self.mouse_active {
-                    platform::send_cursor(screen_x, screen_y);
+                    platform::send_cursor_with_config(screen_x, screen_y, self.mouse_motion);
                 }
                 if let Some(ref callbacks) = self.callbacks {
                     callbacks.on_cell_moved(
@@ -441,7 +462,7 @@ impl BagbuddyEngine {
     pub fn move_to_current(&mut self) -> Option<(i32, i32)> {
         let (screen_x, screen_y) = self.current_screen_point()?;
         self.cell_index %= self.current_region().cell_count();
-        platform::send_cursor(screen_x, screen_y);
+        platform::send_cursor_with_config(screen_x, screen_y, self.mouse_motion);
         if !self.mouse_active && self.overlay_active {
             if let Some(ref overlay) = self.overlay {
                 overlay.pin_top();
@@ -960,6 +981,7 @@ impl BagbuddyEngine {
             layouts: vec![Layout::default()],
             hotkeys: default_hotkeys(),
             cross_region: false,
+            mouse_motion: MouseMotionConfig::default(),
         };
         config::save_profile(&self.app_dir, &safe_name, &payload)?;
         self.load_profile(&safe_name)

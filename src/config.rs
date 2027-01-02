@@ -2,6 +2,7 @@
 
 use crate::keys::{default_hotkeys, normalize_loaded_hotkeys};
 use crate::model::{Layout, ProfileConfig};
+use crate::trajectory::MouseMotionConfig;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -173,6 +174,7 @@ pub fn ensure_configs_migrated(app_dir: &Path) {
     let mut hotkeys = load_legacy_hotkeys(app_dir);
     let mut layouts: Vec<Layout> = Vec::new();
     let mut cross_region = false;
+    let mut mouse_motion = MouseMotionConfig::default();
 
     let legacy_path = legacy_layouts_file(app_dir);
     if legacy_path.is_file() {
@@ -199,6 +201,13 @@ pub fn ensure_configs_migrated(app_dir: &Path) {
                     {
                         cross_region = enabled;
                     }
+                    if let Some(motion_value) = json_object.get("mouse_motion") {
+                        if let Ok(parsed_motion) =
+                            serde_json::from_value::<MouseMotionConfig>(motion_value.clone())
+                        {
+                            mouse_motion = parsed_motion;
+                        }
+                    }
                 } else if parsed_json.is_array() {
                     if let Ok(parsed) = serde_json::from_value::<Vec<Layout>>(parsed_json) {
                         layouts = parsed;
@@ -216,6 +225,7 @@ pub fn ensure_configs_migrated(app_dir: &Path) {
         layouts,
         hotkeys,
         cross_region,
+        mouse_motion,
     }
     .normalized();
 

@@ -54,6 +54,12 @@ int main(void) {
     bagbuddy_set_image_size(handle, 1920, 1080);
     bagbuddy_set_cross_region(handle, 1);
 
+    /* Configure human-like fast trajectory mode with ±2 px landing jitter */
+    bagbuddy_set_motion_params(handle, BAGBUDDY_TRAJECTORY_HUMAN_FAST, 2, 1.0, 1.0);
+    printf("Motion config: mode=%d landing_jitter_px=%d\n",
+           bagbuddy_get_trajectory_mode(handle),
+           bagbuddy_get_landing_jitter(handle));
+
     BagbuddyPoint start_point = bagbuddy_get_current_point(handle);
     printf("Start point: valid=%u (%d, %d) [layouts=%zu, regions=%zu]\n",
            start_point.valid,

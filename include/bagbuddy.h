@@ -26,6 +26,10 @@ extern "C" {
 #define BAGBUDDY_STEP_SWITCHED_REGION 2
 #define BAGBUDDY_STEP_BLOCKED         3
 
+#define BAGBUDDY_TRAJECTORY_LINEAR_FAST   0
+#define BAGBUDDY_TRAJECTORY_HUMAN_FAST    1
+#define BAGBUDDY_TRAJECTORY_HUMAN_NATURAL 2
+
 typedef struct BagbuddyHandle BagbuddyHandle;
 
 typedef struct BagbuddyPoint {
@@ -77,6 +81,19 @@ BAGBUDDY_API void bagbuddy_set_image_size(BagbuddyHandle *handle, uint32_t image
 BAGBUDDY_API void bagbuddy_set_cross_region(BagbuddyHandle *handle, uint8_t enabled);
 BAGBUDDY_API void bagbuddy_set_mouse_active(BagbuddyHandle *handle, uint8_t enabled);
 BAGBUDDY_API void bagbuddy_set_overlay(BagbuddyHandle *handle, uint8_t enabled);
+
+/* Configure mouse trajectory mode & landing jitter (setters return 1 on success, 0 on error; getters return -1 on NULL). */
+BAGBUDDY_API int32_t bagbuddy_set_trajectory_mode(BagbuddyHandle *handle, int32_t trajectory_mode);
+BAGBUDDY_API int32_t bagbuddy_get_trajectory_mode(const BagbuddyHandle *handle);
+BAGBUDDY_API int32_t bagbuddy_set_landing_jitter(BagbuddyHandle *handle, uint8_t jitter_radius_px);
+BAGBUDDY_API int32_t bagbuddy_get_landing_jitter(const BagbuddyHandle *handle);
+BAGBUDDY_API int32_t bagbuddy_set_motion_params(
+    BagbuddyHandle *handle,
+    int32_t trajectory_mode,
+    uint8_t jitter_radius_px,
+    double duration_scale,
+    double arc_intensity
+);
 
 /* Step by (delta_col, delta_row) and return status, new indices, and mapped screen coordinates. */
 BAGBUDDY_API BagbuddyStepResult bagbuddy_step(BagbuddyHandle *handle, int32_t delta_col, int32_t delta_row);

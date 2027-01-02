@@ -1,6 +1,7 @@
 //! 核心数据模型与网格导航算法模块：定义分辨率预设、特征点、大区、界面布局及跨区步进引擎。
 
 use crate::keys::{default_hotkeys, norm_keysym, normalize_loaded_hotkeys};
+use crate::trajectory::MouseMotionConfig;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
@@ -390,6 +391,8 @@ pub struct ProfileConfig {
     pub hotkeys: BTreeMap<String, String>,
     #[serde(default)]
     pub cross_region: bool,
+    #[serde(default)]
+    pub mouse_motion: MouseMotionConfig,
 }
 
 fn default_layouts() -> Vec<Layout> {
@@ -402,12 +405,13 @@ impl Default for ProfileConfig {
             layouts: default_layouts(),
             hotkeys: default_hotkeys(),
             cross_region: false,
+            mouse_motion: MouseMotionConfig::default(),
         }
     }
 }
 
 impl ProfileConfig {
-    /// 规范化整份配置档案：保底至少一个界面、迁移热键，并在存在区域链接时自动启用跨区移动。
+    /// 规范化整份配置档案：保底至少一个界面、迁移热键、清洗轨迹参数，并在存在区域链接时自动启用跨区移动。
     pub fn normalized(mut self) -> Self {
         if self.layouts.is_empty() {
             self.layouts.push(Layout::default());
@@ -418,6 +422,7 @@ impl ProfileConfig {
             .map(|layout| layout.normalized())
             .collect();
         self.hotkeys = normalize_loaded_hotkeys(Some(&self.hotkeys));
+        self.mouse_motion = self.mouse_motion.sanitized();
         // Auto-enable cross_region if any layout already defines region links so links work out of the box.
         if !self.cross_region {
             let any_link = self

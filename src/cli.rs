@@ -3,6 +3,7 @@
 use crate::api::BagbuddyEngine;
 use crate::config::runtime_app_dir;
 use crate::model::StepOutcome;
+use crate::trajectory::MouseTrajectoryMode;
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
@@ -126,6 +127,10 @@ pub fn handle_rpc_line(engine: &mut BagbuddyEngine, request_line: &str) -> (Stri
                 "overlay_on": engine.is_overlay_active(),
                 "global_lock": engine.is_global_lock(),
                 "lang": engine.ui_lang().as_str(),
+                "trajectory_mode": engine.mouse_motion_config().mode.as_str(),
+                "landing_jitter_px": engine.mouse_motion_config().landing_jitter_px,
+                "duration_scale": engine.mouse_motion_config().duration_scale,
+                "arc_intensity": engine.mouse_motion_config().arc_intensity,
             }),
             false,
         ),
@@ -308,6 +313,88 @@ pub fn handle_rpc_line(engine: &mut BagbuddyEngine, request_line: &str) -> (Stri
                 false,
             ),
         },
+        "set_motion" => {
+            let mut motion = engine.mouse_motion_config();
+            let mode_val = request
+                .get("trajectory_mode")
+                .or_else(|| request.get("mode"));
+            let jitter_val = request
+                .get("landing_jitter_px")
+                .or_else(|| request.get("jitter_px"))
+                .or_else(|| request.get("jitter_radius_px"));
+            let duration_val = request.get("duration_scale");
+            let arc_val = request.get("arc_intensity");
+
+            let mut validation_error: Option<String> = None;
+
+            if let Some(raw_mode) = mode_val.filter(|val| !val.is_null()) {
+                match raw_mode.as_str().and_then(MouseTrajectoryMode::from_str_lossy) {
+                    Some(parsed_mode) => motion.mode = parsed_mode,
+                    None => {
+                        validation_error =
+                            Some("invalid trajectory mode (expected human_fast, human_natural, or linear_fast)".to_string());
+                    }
+                }
+            }
+
+            if validation_error.is_none() {
+                if let Some(raw_jitter) = jitter_val.filter(|val| !val.is_null()) {
+                    match raw_jitter.as_u64() {
+                        Some(jitter_px) => motion.landing_jitter_px = jitter_px.min(32) as u8,
+                        None => {
+                            validation_error =
+                                Some("invalid `landing_jitter_px`: expected non-negative integer".to_string());
+                        }
+                    }
+                }
+            }
+
+            if validation_error.is_none() {
+                if let Some(raw_duration) = duration_val.filter(|val| !val.is_null()) {
+                    match raw_duration.as_f64().filter(|num| num.is_finite()) {
+                        Some(duration_scale) => motion.duration_scale = duration_scale,
+                        None => {
+                            validation_error =
+                                Some("invalid `duration_scale`: expected finite number".to_string());
+                        }
+                    }
+                }
+            }
+
+            if validation_error.is_none() {
+                if let Some(raw_arc) = arc_val.filter(|val| !val.is_null()) {
+                    match raw_arc.as_f64().filter(|num| num.is_finite()) {
+                        Some(arc_intensity) => motion.arc_intensity = arc_intensity,
+                        None => {
+                            validation_error =
+                                Some("invalid `arc_intensity`: expected finite number".to_string());
+                        }
+                    }
+                }
+            }
+
+            match validation_error {
+                Some(error_msg) => (
+                    json!({ "ok": false, "cmd": "set_motion", "error": error_msg }),
+                    false,
+                ),
+                None => {
+                    engine.set_mouse_motion_config(motion);
+                    let updated = engine.mouse_motion_config();
+                    (
+                        json!({
+                            "ok": true,
+                            "cmd": "set_motion",
+                            "trajectory_mode": updated.mode.as_str(),
+                            "landing_jitter_px": updated.landing_jitter_px,
+                            "duration_scale": updated.duration_scale,
+                            "arc_intensity": updated.arc_intensity,
+                        }),
+                        false,
+                    )
+                }
+            }
+        }
         "set_image_size" => {
             let image_width =
                 read_u64_field(&request, &["image_width", "width", "w"]).unwrap_or(0) as u32;

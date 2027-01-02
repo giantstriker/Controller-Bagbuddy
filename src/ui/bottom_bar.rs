@@ -1,11 +1,20 @@
 //! 底部控制栏 UI 渲染模块：包含激活控制、目标分辨率设置与常用快捷键捕获条。
 
 use crate::app::{BagbuddyApp, CaptureTarget};
-use crate::i18n::{tr, tr_fmt};
+use crate::i18n::{tr, tr_fmt, UiLang};
 use crate::keys::{hotkey_action_title, hotkey_short_title, BOTTOM_BAR_HOTKEY_ACTIONS};
 use crate::model::{preset_name_for, RES_PRESETS};
+use crate::trajectory::MouseTrajectoryMode;
 use crate::ui::hotkey_chip_button;
 use egui::{Color32, RichText, Ui};
+
+fn trajectory_mode_label(language: UiLang, trajectory_mode: MouseTrajectoryMode) -> &'static str {
+    match trajectory_mode {
+        MouseTrajectoryMode::HumanFast => tr(language, "traj_human_fast"),
+        MouseTrajectoryMode::HumanNatural => tr(language, "traj_human_natural"),
+        MouseTrajectoryMode::LinearFast => tr(language, "traj_linear_fast"),
+    }
+}
 
 /// 渲染底部工具栏（三列：启用控制、目标分辨率、常用快捷键条）。
 pub fn render(app: &mut BagbuddyApp, ui: &mut Ui) {
@@ -52,6 +61,44 @@ pub fn render(app: &mut BagbuddyApp, ui: &mut Ui) {
                 {
                     let enabled = app.draw_border;
                     app.set_overlay(enabled);
+                }
+            });
+
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label(tr(language, "trajectory_label"));
+                let current_mode = app.trajectory_mode();
+                let mut selected_mode = current_mode;
+                egui::ComboBox::from_id_salt("trajectory_mode_combo")
+                    .selected_text(trajectory_mode_label(language, current_mode))
+                    .width(128.0)
+                    .show_ui(ui, |ui| {
+                        for candidate_mode in [
+                            MouseTrajectoryMode::HumanFast,
+                            MouseTrajectoryMode::HumanNatural,
+                            MouseTrajectoryMode::LinearFast,
+                        ] {
+                            ui.selectable_value(
+                                &mut selected_mode,
+                                candidate_mode,
+                                trajectory_mode_label(language, candidate_mode),
+                            );
+                        }
+                    });
+                if selected_mode != current_mode {
+                    app.set_trajectory_mode(selected_mode);
+                }
+
+                ui.add_space(4.0);
+                ui.label(tr(language, "jitter_label"));
+                let current_jitter_px = app.landing_jitter_px();
+                let mut jitter_px = current_jitter_px;
+                if ui
+                    .add(egui::DragValue::new(&mut jitter_px).range(0..=16))
+                    .changed()
+                    && jitter_px != current_jitter_px
+                {
+                    app.set_landing_jitter_px(jitter_px);
                 }
             });
         });

@@ -269,6 +269,11 @@ pub const ALL_I18N_KEYS: &[&str] = &[
     "cfg_new_name_prompt",
     "btn_more_hotkeys",
     "btn_switcher",
+    "trajectory_label",
+    "traj_human_fast",
+    "traj_human_natural",
+    "traj_linear_fast",
+    "jitter_label",
 ];
 
 /// 简体中文翻译字典查找。
@@ -458,6 +463,11 @@ pub fn tr_zh(key: &str) -> Option<&'static str> {
         "cfg_new_name_prompt" => "新配置名称：",
         "btn_more_hotkeys" => "全部热键…",
         "btn_switcher" => "切换小窗",
+        "trajectory_label" => "轨迹",
+        "traj_human_fast" => "拟人极速",
+        "traj_human_natural" => "拟人自然 (Wind)",
+        "traj_linear_fast" => "快速直线",
+        "jitter_label" => "落点散布 ±px",
         _ => return None,
     })
 }
@@ -649,6 +659,11 @@ pub fn tr_en(key: &str) -> Option<&'static str> {
         "cfg_new_name_prompt" => "New config name:",
         "btn_more_hotkeys" => "All hotkeys…",
         "btn_switcher" => "Switcher",
+        "trajectory_label" => "Motion",
+        "traj_human_fast" => "Human fast",
+        "traj_human_natural" => "Human natural (Wind)",
+        "traj_linear_fast" => "Linear fast",
+        "jitter_label" => "Jitter ±px",
         _ => return None,
     })
 }

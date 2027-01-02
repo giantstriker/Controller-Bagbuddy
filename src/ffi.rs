@@ -5,6 +5,7 @@
 use crate::api::BagbuddyEngine;
 use crate::config::runtime_app_dir;
 use crate::model::StepOutcome;
+use crate::trajectory::{MouseMotionConfig, MouseTrajectoryMode};
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -15,6 +16,10 @@ pub const BAGBUDDY_STEP_EMPTY: i32 = 0;
 pub const BAGBUDDY_STEP_MOVED: i32 = 1;
 pub const BAGBUDDY_STEP_SWITCHED_REGION: i32 = 2;
 pub const BAGBUDDY_STEP_BLOCKED: i32 = 3;
+
+pub const BAGBUDDY_TRAJECTORY_LINEAR_FAST: i32 = 0;
+pub const BAGBUDDY_TRAJECTORY_HUMAN_FAST: i32 = 1;
+pub const BAGBUDDY_TRAJECTORY_HUMAN_NATURAL: i32 = 2;
 
 static VERSION_CSTR: &[u8] = concat!(env!("CARGO_PKG_VERSION"), "\0").as_bytes();
 
@@ -353,6 +358,109 @@ pub unsafe extern "C" fn bagbuddy_set_overlay(handle: *mut BagbuddyHandle, enabl
     let _ = catch_unwind(AssertUnwindSafe(|| {
         (&mut *handle).engine.set_overlay(enabled != 0);
     }));
+}
+
+/// 设置鼠标移动轨迹模式（成功返回 1，句柄为空或模式码无效返回 0）。
+///
+/// # Safety
+/// `handle` 必须为 NULL 或有效可变句柄指针。
+#[no_mangle]
+pub unsafe extern "C" fn bagbuddy_set_trajectory_mode(
+    handle: *mut BagbuddyHandle,
+    trajectory_mode: i32,
+) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(mode) = MouseTrajectoryMode::from_ffi_code(trajectory_mode) else {
+            return 0;
+        };
+        (&mut *handle).engine.set_trajectory_mode(mode);
+        1
+    }))
+    .unwrap_or(0)
+}
+
+/// 查询当前鼠标移动轨迹模式码（句柄为空时返回 -1）。
+///
+/// # Safety
+/// `handle` 必须为 NULL 或有效句柄指针。
+#[no_mangle]
+pub unsafe extern "C" fn bagbuddy_get_trajectory_mode(handle: *const BagbuddyHandle) -> i32 {
+    if handle.is_null() {
+        return -1;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        (&*handle).engine.mouse_motion_config().mode.to_ffi_code()
+    }))
+    .unwrap_or(-1)
+}
+
+/// 设置目标落点随机微散布半径（像素，自动裁剪至 `0..=32`，成功返回 1，空句柄返回 0）。
+///
+/// # Safety
+/// `handle` 必须为 NULL 或有效可变句柄指针。
+#[no_mangle]
+pub unsafe extern "C" fn bagbuddy_set_landing_jitter(
+    handle: *mut BagbuddyHandle,
+    jitter_radius_px: u8,
+) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        (&mut *handle).engine.set_landing_jitter_px(jitter_radius_px);
+        1
+    }))
+    .unwrap_or(0)
+}
+
+/// 查询当前目标落点随机微散布半径（像素，句柄为空时返回 -1）。
+///
+/// # Safety
+/// `handle` 必须为 NULL 或有效句柄指针。
+#[no_mangle]
+pub unsafe extern "C" fn bagbuddy_get_landing_jitter(handle: *const BagbuddyHandle) -> i32 {
+    if handle.is_null() {
+        return -1;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        (&*handle).engine.mouse_motion_config().landing_jitter_px as i32
+    }))
+    .unwrap_or(-1)
+}
+
+/// 一次性设置鼠标轨迹模式、落点散布半径、时长缩放倍率与弧线强度（成功返回 1，空句柄或无效模式码返回 0）。
+///
+/// # Safety
+/// `handle` 必须为 NULL 或有效可变句柄指针。
+#[no_mangle]
+pub unsafe extern "C" fn bagbuddy_set_motion_params(
+    handle: *mut BagbuddyHandle,
+    trajectory_mode: i32,
+    jitter_radius_px: u8,
+    duration_scale: f64,
+    arc_intensity: f64,
+) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(mode) = MouseTrajectoryMode::from_ffi_code(trajectory_mode) else {
+            return 0;
+        };
+        (&mut *handle)
+            .engine
+            .set_mouse_motion_config(MouseMotionConfig {
+                mode,
+                landing_jitter_px: jitter_radius_px,
+                duration_scale,
+                arc_intensity,
+            });
+        1
+    }))
+    .unwrap_or(0)
 }
 
 /// 按 `(delta_col, delta_row)` 步进格子，返回状态码、目标索引与映射屏幕坐标。

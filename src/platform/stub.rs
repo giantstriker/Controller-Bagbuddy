@@ -1,6 +1,7 @@
 //! 非 Windows 平台兼容桩模块：提供无操作占位接口及跨平台剪贴板读写。
 
 use crate::i18n::UiLang;
+use crate::trajectory::MouseMotionConfig;
 #[cfg(feature = "gui")]
 use image::RgbImage;
 
@@ -24,7 +25,12 @@ pub fn get_cursor() -> Option<(i32, i32)> {
     Some((0, 0))
 }
 
-pub fn send_cursor(_target_x: i32, _target_y: i32) {}
+pub fn send_cursor_with_config(
+    _target_x: i32,
+    _target_y: i32,
+    _motion_config: MouseMotionConfig,
+) {
+}
 
 pub fn sample_screen_rgb(_screen_x: i32, _screen_y: i32) -> Option<(u8, u8, u8)> {
     None

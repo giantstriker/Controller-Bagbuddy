@@ -1,5 +1,6 @@
 //! 平台抽象分发模块：根据目标操作系统选择 Windows 原生实现或跨平台空实现。
 
+use crate::trajectory::MouseMotionConfig;
 #[cfg(feature = "gui")]
 use image::RgbImage;
 
@@ -12,6 +13,11 @@ pub use win32::*;
 mod stub;
 #[cfg(not(windows))]
 pub use stub::*;
+
+/// 使用默认拟人轨迹配置平滑移动系统光标到 `(target_x, target_y)`。
+pub fn send_cursor(target_x: i32, target_y: i32) {
+    send_cursor_with_config(target_x, target_y, MouseMotionConfig::default());
+}
 
 /// Reads an RGBA bitmap from the system clipboard via `arboard` and converts it to RGB.
 #[cfg(feature = "gui")]

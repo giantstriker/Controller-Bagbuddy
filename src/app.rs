@@ -6,6 +6,7 @@ use crate::i18n::{tr, tr_fmt};
 use crate::keys::{egui_key_to_keysym, is_cell_like_action, norm_keysym, pretty_key, vk_to_keysym};
 use crate::model::{parse_pos_float, FeaturePoint, Layout, Region, StepOutcome};
 use crate::platform;
+use crate::trajectory::{MouseMotionConfig, MouseTrajectoryMode};
 use crate::ui;
 use crate::workers::WorkerEvent;
 use image::RgbImage;
@@ -499,6 +500,26 @@ impl BagbuddyApp {
     pub fn toggle_language(&mut self) {
         let next_language = self.engine.ui_lang().toggle();
         self.engine.set_language(next_language);
+    }
+
+    pub fn mouse_motion_config(&self) -> MouseMotionConfig {
+        self.engine.mouse_motion_config()
+    }
+
+    pub fn trajectory_mode(&self) -> MouseTrajectoryMode {
+        self.engine.mouse_motion_config().mode
+    }
+
+    pub fn set_trajectory_mode(&mut self, trajectory_mode: MouseTrajectoryMode) {
+        self.engine.set_trajectory_mode(trajectory_mode);
+    }
+
+    pub fn landing_jitter_px(&self) -> u8 {
+        self.engine.mouse_motion_config().landing_jitter_px
+    }
+
+    pub fn set_landing_jitter_px(&mut self, jitter_radius_px: u8) {
+        self.engine.set_landing_jitter_px(jitter_radius_px);
     }
 
     pub fn refresh_overlay(&self) {

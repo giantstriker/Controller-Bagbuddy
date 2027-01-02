@@ -11,6 +11,7 @@ pub mod keys;
 pub mod model;
 pub mod overlay;
 pub mod platform;
+pub mod trajectory;
 #[cfg(feature = "gui")]
 pub mod ui;
 pub mod workers;
@@ -18,3 +19,7 @@ pub mod workers;
 pub use api::{BagbuddyCallbacks, BagbuddyEngine};
 pub use i18n::UiLang;
 pub use model::{Direction, FeaturePoint, GridResult, Layout, ProfileConfig, Region, StepOutcome};
+pub use trajectory::{
+    plan_trajectory, sample_landing_point, MouseMotionConfig, MouseTrajectoryMode,
+    PlannedTrajectory, TrajectoryRng, TrajectoryStep,
+};

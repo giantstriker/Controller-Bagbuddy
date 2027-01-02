@@ -11,7 +11,7 @@
 Controller Bagbuddy 采用 **SDK-first** 架构，默认编译（`default = []`）**仅依赖 `serde`、`serde_json` 与（Windows 下的）`windows-sys`**，不引入 `egui`/`eframe`/`rfd`/`image`/`arboard` 等任何重型 GUI 或图像编解码依赖，提供 **3 种开箱即用的外部软件集成路径**：
 
 1. **Rust Crate SDK（默认零 GUI，极简依赖）**：直接引入 `controller-bagbuddy` 嵌入 `BagbuddyEngine` 与事件回调 `BagbuddyCallbacks`。
-2. **超轻量 C ABI 动态库（`controller_bagbuddy.dll` + `include/bagbuddy.h`）**：默认无头构建生成的原生 C ABI DLL，22 个空指针与 `catch_unwind` 安全导出函数，可直接胶水接入 C / C++ / C# / Python / Node.js。
+2. **超轻量 C ABI 动态库（`controller_bagbuddy.dll` + `include/bagbuddy.h`）**：默认无头构建生成的原生 C ABI DLL，27 个空指针与 `catch_unwind` 安全导出函数，可直接胶水接入 C / C++ / C# / Python / Node.js。
 3. **JSON-RPC 标准输入输出桥接（`--json-rpc`）与无头 CLI（`--headless` / `--dump-json`）**：任意脚本、Electron、AutoHotkey 或跨语言进程通过管道收发行分隔 JSON 即可驱动完整引擎。
 
 > **发行版双产物说明**：
@@ -30,7 +30,9 @@ controller-bagbuddy = { git = "https://github.com/giantstriker/Controller-Bagbud
 完整可运行示例见 [`examples/rust_sdk_demo.rs`](examples/rust_sdk_demo.rs)（直接运行 `cargo run --example rust_sdk_demo`）：
 
 ```rust
-use controller_bagbuddy::{BagbuddyCallbacks, BagbuddyEngine, StepOutcome};
+use controller_bagbuddy::{
+    BagbuddyCallbacks, BagbuddyEngine, MouseTrajectoryMode, StepOutcome,
+};
 use std::sync::Arc;
 
 struct MyHooks;
@@ -50,6 +52,9 @@ fn main() -> Result<(), String> {
     engine.set_callbacks(Some(Arc::new(MyHooks)));
     engine.set_image_size(Some((1920, 1080)));
     engine.set_cross_region(true);
+    // 配置拟人极速轨迹（默认）与 ±2px 落点微散布（设 0 则精确落心）
+    engine.set_trajectory_mode(MouseTrajectoryMode::HumanFast);
+    engine.set_landing_jitter_px(2);
 
     if let Some((x, y)) = engine.current_screen_point() {
         println!("当前落点: ({x}, {y})");
@@ -68,16 +73,17 @@ fn main() -> Result<(), String> {
 }
 ```
 
-常用方法：`new`、`from_json`、`export_json`、`load_profile`、`save_profile`、`list_profiles`、`layouts`、`current_layout`、`switch_layout`、`add_layout`、`regions`、`current_region`、`select_region`、`add_region`、`link_regions`、`clear_region_links`、`set_cross_region`、`set_global_lock`、`set_image_size`、`current_screen_point`、`step`、`move_to_current`、`set_mouse_active`、`set_overlay`、`detect_layout_once`、`start_workers`、`stop_workers`、`poll_events`、`set_language`、`set_hotkey`。
+常用方法：`new`、`from_json`、`export_json`、`load_profile`、`save_profile`、`list_profiles`、`layouts`、`current_layout`、`switch_layout`、`add_layout`、`regions`、`current_region`、`select_region`、`add_region`、`link_regions`、`clear_region_links`、`set_cross_region`、`set_global_lock`、`set_image_size`、`current_screen_point`、`step`、`move_to_current`、`mouse_motion_config`、`set_mouse_motion_config`、`set_trajectory_mode`、`set_landing_jitter_px`、`set_mouse_active`、`set_overlay`、`detect_layout_once`、`start_workers`、`stop_workers`、`poll_events`、`set_language`、`set_hotkey`（同时重导出 `plan_trajectory`、`MouseMotionConfig`、`MouseTrajectoryMode`、`TrajectoryRng` 供无头轨迹规划与预览）。
 
 ### 集成方式二：超轻量 C ABI 动态库（C / C++ / C# / Python / Node）
 
-执行 `cargo build --release --lib`（或直接下载 Release 中的 `Controller-Bagbuddy-SDK-<tag>-win64.zip`）即可获得零 GUI 超小体积 `controller_bagbuddy.dll` 与配套头文件 [`include/bagbuddy.h`](include/bagbuddy.h)。所有 22 个导出函数均内置空指针防护与 `catch_unwind` 异常隔离：
+执行 `cargo build --release --lib`（或直接下载 Release 中的 `Controller-Bagbuddy-SDK-<tag>-win64.zip`）即可获得零 GUI 超小体积 `controller_bagbuddy.dll` 与配套头文件 [`include/bagbuddy.h`](include/bagbuddy.h)。所有 27 个导出函数均内置空指针防护与 `catch_unwind` 异常隔离：
 
 - 生命周期：`bagbuddy_create`、`bagbuddy_create_from_json`、`bagbuddy_destroy`、`bagbuddy_version`
 - 配置读写：`bagbuddy_load_profile`、`bagbuddy_save_profile`、`bagbuddy_export_json`、`bagbuddy_free_string`
 - 布局与大区：`bagbuddy_layout_count`、`bagbuddy_current_layout`、`bagbuddy_switch_layout`、`bagbuddy_region_count`、`bagbuddy_current_region`、`bagbuddy_select_region`
 - 导航与控制：`bagbuddy_set_image_size`、`bagbuddy_set_cross_region`、`bagbuddy_set_mouse_active`、`bagbuddy_set_overlay`、`bagbuddy_step`、`bagbuddy_move_to_current`、`bagbuddy_get_current_point`、`bagbuddy_detect_layout`
+- 拟人轨迹与落点微散布：`bagbuddy_set_trajectory_mode`、`bagbuddy_get_trajectory_mode`、`bagbuddy_set_landing_jitter`、`bagbuddy_get_landing_jitter`、`bagbuddy_set_motion_params`（轨迹常量：`BAGBUDDY_TRAJECTORY_HUMAN_FAST = 1` [默认]、`BAGBUDDY_TRAJECTORY_HUMAN_NATURAL = 2`、`BAGBUDDY_TRAJECTORY_LINEAR_FAST = 0`）
 
 完整 C 语言调用示例见 [`examples/c_ffi_demo.c`](examples/c_ffi_demo.c)：
 
@@ -90,6 +96,7 @@ int main(void) {
     if (!h) return 1;
 
     bagbuddy_set_image_size(h, 1920, 1080);
+    bagbuddy_set_motion_params(h, BAGBUDDY_TRAJECTORY_HUMAN_FAST, 2, 1.0, 1.0);
     BagbuddyPoint pt = bagbuddy_get_current_point(h);
     printf("version=%s point=(%d,%d) valid=%u\n", bagbuddy_version(), pt.x, pt.y, pt.valid);
 
@@ -133,23 +140,26 @@ Controller-Bagbuddy.exe --headless --mouse --overlay
 {"cmd":"select_region","idx":0,"id":3}
 {"cmd":"set_cross_region","on":true,"id":4}
 {"cmd":"set_image_size","width":1920,"height":1080,"id":5}
-{"cmd":"step","dcol":1,"drow":0,"id":6}
-{"cmd":"get_point","id":7}
-{"cmd":"move_to_current","id":8}
-{"cmd":"set_mouse","on":false,"id":9}
-{"cmd":"set_overlay","on":false,"id":10}
-{"cmd":"detect_layout","id":11}
-{"cmd":"list_profiles","id":12}
-{"cmd":"load_profile","name":"default","id":13}
-{"cmd":"save_profile","id":14}
-{"cmd":"export_json","id":15}
-{"cmd":"quit","id":16}
+{"cmd":"set_motion","mode":"human_fast","jitter_px":2,"duration_scale":1.0,"arc_intensity":1.0,"id":6}
+{"cmd":"step","dcol":1,"drow":0,"id":7}
+{"cmd":"get_point","id":8}
+{"cmd":"move_to_current","id":9}
+{"cmd":"set_mouse","on":false,"id":10}
+{"cmd":"set_overlay","on":false,"id":11}
+{"cmd":"detect_layout","id":12}
+{"cmd":"list_profiles","id":13}
+{"cmd":"load_profile","name":"default","id":14}
+{"cmd":"save_profile","id":15}
+{"cmd":"export_json","id":16}
+{"cmd":"quit","id":17}
 ```
+
+其中 `status` 响应同时包含当前 `"trajectory_mode"`（`"human_fast"` / `"human_natural"` / `"linear_fast"`）与 `"landing_jitter_px"`；`set_motion` 支持按需传入 `"mode"`（或 `"trajectory_mode"`）、`"jitter_px"`（或 `"landing_jitter_px"`）、`"duration_scale"` 与 `"arc_intensity"`。
 
 典型响应示例：
 
 ```json
-{"cmd":"step","id":6,"ok":true,"outcome":"moved","point":{"valid":true,"x":100,"y":64},"region_idx":0,"cell_index":1,"switched_region":false}
+{"cmd":"step","id":7,"ok":true,"outcome":"moved","point":{"valid":true,"x":100,"y":64},"region_idx":0,"cell_index":1,"switched_region":false}
 ```
 
 ## 交互式 Demo / 配置绘制工具（`Controller-Bagbuddy.exe`）
@@ -169,7 +179,7 @@ Controller-Bagbuddy.exe --headless --mouse --overlay
 - [x] 多套界面（背包 / 仓库 / 商店），各自分辨率和切换热键
 - [x] 大区按中心位置双向链接，走到边缘可以跨区
 - [x] 特征点识色，屏幕上的界面变了就自动切布局
-- [x] 热键移鼠：短距离多步 `SendInput` 滑动，最后 `SetCursorPos` 校正落点
+- [x] **三档移鼠轨迹 + 落点微散布**：内置 **拟人极速跟手档 `human_fast`（默认）**、**拟人自然 WindMouse 档 `human_natural`** 与 **快速直线档 `linear_fast`**，配合默认 **`±2px` 落点微散布**（`landing_jitter_px`，设 `0` 精确落心）与闭环亚像素 `SendInput` 收敛
 - [x] 原生 Win32 全屏辅助线，当前区绿色、其它区白色，点击穿透
 - [x] 多份配置，不同游戏分开存；100% 兼容旧版 `configs/*.json`、`active_config.json`、`ui_lang.json` 及旧 `layouts.json` 自动迁移
 - [x] 中英文界面切换；语言保存在 `ui_lang.json`（默认中文）
@@ -266,8 +276,12 @@ Controller-Bagbuddy.exe --headless --mouse --overlay
 3. 点底栏 **激活**，或按激活热键。
    - 激活时自动打开 **全局锁定**，避免框被拖走。关掉激活不会自动解锁，要改框就再点一次左侧的全局锁定。
    - 勾了 **同时绘制界面边框** 时，会铺全屏辅助线；再关激活，辅助线一起关。
-4. 只有激活之后，格子方向键才会动鼠标。长按会连跳。
-5. 移动方式：`SendInput` 做多步相对位移（近处约 8 步，远处约 26 步），最后 `SetCursorPos` 对齐。总时长大约十几毫秒，看起来是很快划过去，不是瞬间瞬移。激活期间进程优先级会调高，关掉后恢复。
+4. 只有激活之后，格子方向键才会动鼠标。长按会连跳，新指令会原子抢占未走完的旧滑移轨迹，连按零粘滞。
+5. **三档内置轨迹模式与落点微散布**（底栏第一列可实时切换，配置自动随 JSON 保存）：
+   - **拟人极速跟手档 `human_fast`（默认）**：按 Fitts 定律自适应滑行时长（约 16～38ms），融合手腕三次贝塞尔自然微弧线、非对称最小急动度速度曲线（前段干脆加速起步、后段平缓减速瞄准）与 ~1000Hz USB 微抖动采样；全程采用亚像素残差累积 + `GetCursorPos` 闭环纯 `SendInput` 微步收敛，不调用 `SetCursorPos` 瞬移跳变。
+   - **拟人自然 WindMouse 档 `human_natural`**：经典 WindMouse 重力牵引 + 随机风力物理模拟，内置目标阻尼减速圈与远距离偶发轻微过冲回拉（`<= 160` 步内平稳收敛，同样纯 `SendInput` 闭环落点）。
+   - **快速直线档 `linear_fast`**：原生 8～26 步自适应直线相对位移，末尾以 `SetCursorPos` 对齐落点。
+   - **落点微散布 `landing_jitter_px`（默认 `±2px`，设 `0` 精确落心）**：采用中心加权圆盘随机分布，每次停靠在目标格基准点周围 `±landing_jitter_px` 半径内自然散布，避免机械重复落于同一像素；设为 `0` 时严格命中精确格心（或左上角）。激活期间进程优先级会调高，关掉后恢复。
 
 底栏能绑的动作：
 
@@ -308,7 +322,7 @@ Controller-Bagbuddy.exe --headless --mouse --overlay
 
 从左到右：
 
-- **激活** 大按钮，以及 **同时绘制界面边框**
+- **激活** 大按钮，**同时绘制界面边框**，以及下方的 **轨迹** 档位选择（拟人极速 / 拟人自然 (Wind) / 快速直线）与 **落点散布 ±px**（`0..=16`）
 - **分辨率** 预设（640p 到 4K、两种超宽，对不上就是「自定义」）、宽、高、**用截图尺寸**
 - **快捷键**：两行按键块，点名字右边的键再按键盘
 
@@ -388,7 +402,13 @@ Controller-Bagbuddy.exe --headless --mouse --overlay
     "toggle_overlay": "",
     "toggle_global_lock": ""
   },
-  "cross_region": false
+  "cross_region": false,
+  "mouse_motion": {
+    "mode": "human_fast",
+    "landing_jitter_px": 2,
+    "duration_scale": 1.0,
+    "arc_intensity": 1.0
+  }
 }
 ```
 
@@ -402,6 +422,7 @@ Controller-Bagbuddy.exe --headless --mouse --overlay
 | `feature_points[].tol` | 单通道容差，0–255 |
 | `hotkeys` 的值 | 兼容键名小写：`left`、`prior`（PageUp）、`next`（PageDown）、`f10`、`a` |
 | `cross_region` | 跨区域移动总开关 |
+| `mouse_motion` | 可选移鼠轨迹配置（旧配置缺省时自动按默认值加载）：`mode`（`"human_fast"` 默认 / `"human_natural"` / `"linear_fast"`）、`landing_jitter_px`（落点微散布半径 `0..=32`，默认 `2`，设 `0` 精确落心）、`duration_scale`（时长倍率 `0.25..=4.0`，默认 `1.0`）、`arc_intensity`（弧度强度 `0.0..=2.5`，默认 `1.0`） |
 
 旧字段 `region_left` / `region_right` / `region_up` / `region_down` 读进来后会自动迁移并清掉，不再参与移鼠。
 
@@ -442,8 +463,9 @@ cargo clippy --features demo-gui --all-targets -- -D warnings
 |------|------|
 | `Cargo.toml` / `build.rs` / `app.manifest` | SDK-first 工程配置（`default = []`，可选 `demo-gui`）、Release 体积优化、Windows 图标与清单 |
 | `src/lib.rs` | SDK 库入口与核心类型重导出 |
+| `src/trajectory.rs` | 零外部依赖拟人轨迹规划器（`HumanFast` / `HumanNatural` WindMouse / `LinearFast` 与中心加权圆盘落点微散布） |
 | `src/api.rs` | 零 GUI 可嵌入 Rust SDK（`BagbuddyEngine` / `BagbuddyCallbacks`） |
-| `src/ffi.rs` | C ABI / FFI 动态库导出（22 个空指针与 panic 安全函数） |
+| `src/ffi.rs` | C ABI / FFI 动态库导出（27 个空指针与 panic 安全函数） |
 | `src/cli.rs` | 无头 CLI 与逐行 JSON-RPC 标准输入输出桥接 |
 | `src/main.rs` | 可执行文件入口（CLI 参数分发；启用 `demo-gui` 时启动可视化 Demo） |
 | `src/model.rs` / `src/config.rs` / `src/keys.rs` / `src/i18n.rs` | 网格模型、配置持久化、热键归一化与双语文案 |
@@ -511,7 +533,7 @@ Windows 下原生分层窗口辅助线是点击穿透的。不想看就取消 **
 Controller Bagbuddy is **SDK-first**: with `default = []`, compiling the crate pulls **only `serde`, `serde_json`, and `windows-sys` (on Windows)**—zero `egui`/`eframe`/`rfd`, zero image codecs, and zero clipboard bloat.
 
 1. **Rust Crate SDK (Zero-GUI by Default)**: Depend directly on `controller-bagbuddy` and embed `BagbuddyEngine` + `BagbuddyCallbacks`.
-2. **Ultra-Tiny C ABI DLL (`controller_bagbuddy.dll` + `include/bagbuddy.h`)**: 22 null-safe, `catch_unwind`-guarded `extern "C"` functions for C, C++, C#, Python (`ctypes`), Node.js (`koffi`/`ffi-napi`), etc.
+2. **Ultra-Tiny C ABI DLL (`controller_bagbuddy.dll` + `include/bagbuddy.h`)**: 27 null-safe, `catch_unwind`-guarded `extern "C"` functions for C, C++, C#, Python (`ctypes`), Node.js (`koffi`/`ffi-napi`), etc.
 3. **JSON-RPC Stdio Bridge (`--json-rpc`) & Headless CLI (`--headless` / `--dump-json`)**: Drive the engine over newline-delimited JSON stdin/stdout from any language or Electron/script host.
 
 > **Dual Release Packages**:
@@ -528,7 +550,9 @@ controller-bagbuddy = { git = "https://github.com/giantstriker/Controller-Bagbud
 See the full runnable example in [`examples/rust_sdk_demo.rs`](examples/rust_sdk_demo.rs) (`cargo run --example rust_sdk_demo`):
 
 ```rust
-use controller_bagbuddy::{BagbuddyCallbacks, BagbuddyEngine, StepOutcome};
+use controller_bagbuddy::{
+    BagbuddyCallbacks, BagbuddyEngine, MouseTrajectoryMode, StepOutcome,
+};
 use std::sync::Arc;
 
 struct MyHooks;
@@ -543,6 +567,8 @@ fn main() -> Result<(), String> {
     engine.set_callbacks(Some(Arc::new(MyHooks)));
     engine.set_image_size(Some((1920, 1080)));
     engine.set_cross_region(true);
+    engine.set_trajectory_mode(MouseTrajectoryMode::HumanFast);
+    engine.set_landing_jitter_px(2); // ±2 px human landing jitter (0 = exact cell center)
 
     if let StepOutcome::Moved { region_idx, cell_index, .. } = engine.step(1, 0) {
         println!("Moved to region {region_idx}, cell {cell_index}");
@@ -560,6 +586,7 @@ Build locally via `cargo build --release --lib` or download `Controller-Bagbuddy
 - Profiles & JSON: `bagbuddy_load_profile`, `bagbuddy_save_profile`, `bagbuddy_export_json`, `bagbuddy_free_string`
 - Layouts & regions: `bagbuddy_layout_count`, `bagbuddy_current_layout`, `bagbuddy_switch_layout`, `bagbuddy_region_count`, `bagbuddy_current_region`, `bagbuddy_select_region`
 - Navigation & runtime: `bagbuddy_set_image_size`, `bagbuddy_set_cross_region`, `bagbuddy_set_mouse_active`, `bagbuddy_set_overlay`, `bagbuddy_step`, `bagbuddy_move_to_current`, `bagbuddy_get_current_point`, `bagbuddy_detect_layout`
+- Trajectory & landing jitter: `bagbuddy_set_trajectory_mode`, `bagbuddy_get_trajectory_mode`, `bagbuddy_set_landing_jitter`, `bagbuddy_get_landing_jitter`, `bagbuddy_set_motion_params` (mode constants: `BAGBUDDY_TRAJECTORY_HUMAN_FAST = 1` [default], `BAGBUDDY_TRAJECTORY_HUMAN_NATURAL = 2`, `BAGBUDDY_TRAJECTORY_LINEAR_FAST = 0`)
 
 ```c
 #include "bagbuddy.h"
@@ -569,6 +596,7 @@ int main(void) {
     BagbuddyHandle *h = bagbuddy_create_from_json(json_text);
     if (!h) return 1;
     bagbuddy_set_image_size(h, 1920, 1080);
+    bagbuddy_set_motion_params(h, BAGBUDDY_TRAJECTORY_HUMAN_FAST, 2, 1.0, 1.0);
     BagbuddyStepResult r = bagbuddy_step(h, 1, 0);
     printf("status=%d region=%zu cell=%zu screen=(%d,%d)\n",
            r.status, r.region_idx, r.cell_index, r.screen_x, r.screen_y);
@@ -592,7 +620,16 @@ Controller-Bagbuddy.exe --json-rpc --no-admin --app-dir .
 Controller-Bagbuddy.exe --headless --mouse --overlay
 ```
 
-Supported JSON-RPC commands (optional `"id"` is echoed back): `status`, `load_profile`, `save_profile`, `list_profiles`, `switch_layout`, `select_region`, `step`, `move_to_current`, `get_point`, `set_mouse`, `set_overlay`, `set_cross_region`, `set_image_size`, `detect_layout`, `export_json`, `quit`.
+Supported JSON-RPC commands (optional `"id"` is echoed back): `status` (includes `"trajectory_mode"` and `"landing_jitter_px"`), `set_motion` (`{"cmd":"set_motion","mode":"human_fast","jitter_px":2,"duration_scale":1.0,"arc_intensity":1.0}`), `load_profile`, `save_profile`, `list_profiles`, `switch_layout`, `select_region`, `step`, `move_to_current`, `get_point`, `set_mouse`, `set_overlay`, `set_cross_region`, `set_image_size`, `detect_layout`, `export_json`, `quit`.
+
+### Mouse Trajectory Modes & Landing Jitter
+
+All four surfaces—Rust SDK (`set_trajectory_mode` / `set_landing_jitter_px` / `set_mouse_motion_config`), C FFI (`bagbuddy_set_motion_params`), JSON-RPC (`set_motion`), JSON profile (`"mouse_motion"` block, optional & backwards-compatible), and the Demo UI bottom bar (**Motion** dropdown + **Jitter ±px** `0..=16` control)—share 3 built-in trajectory modes and center-weighted landing jitter:
+
+- **`human_fast` (Default — Human Fast)**: Fitts-law adaptive duration (~16–38 ms), subtle cubic Bezier wrist arc, asymmetric minimum-jerk velocity profile (crisp launch + smooth deceleration tail), ~1000 Hz jittered USB intervals, fractional sub-pixel residual accumulation, and closed-loop `GetCursorPos` + pure `SendInput` micro-correction (no `SetCursorPos` teleport; preemptible on rapid key repeats).
+- **`human_natural` (Human Natural — WindMouse)**: Classic WindMouse gravity + stochastic wind physics simulation with a target damping zone and occasional slight overshoot-and-pullback on long glides (converges within `<= 160` steps via closed-loop `SendInput`).
+- **`linear_fast` (Linear Fast)**: Adaptive 8–26 step straight-line relative `SendInput` glide followed by `SetCursorPos` alignment.
+- **`landing_jitter_px` (Default `2` — `±2 px`, set `0` for exact cell center)**: Samples a center-weighted disk offset within radius `landing_jitter_px` around the nominal cell target so repeated visits do not land on the exact same pixel; setting `0` lands on the exact computed coordinate.
 
 ## Interactive Visual Demo & Config Authoring Tool
 
@@ -602,7 +639,7 @@ Built with `--features demo-gui`, `Controller-Bagbuddy.exe` demonstrates every e
 - Manage multiple layouts (bag / stash / shop), each with its own target resolution and switch key
 - Link regions bidirectionally by center geometry for cross-region stepping
 - Pick color probes for automatic layout detection
-- Test multi-step `SendInput` + `SetCursorPos` cursor glides and the native Win32 click-through grid overlay
+- Test multi-mode human-like cursor glides (`human_fast` / `human_natural` / `linear_fast`), `±px` landing jitter, and the native Win32 click-through grid overlay
 - Switch UI language (Chinese / English, persisted in `ui_lang.json`), save/export profiles compatible with all legacy `configs/*.json` and `layouts.json`
 
 Screen coordinate mapping:
@@ -637,7 +674,7 @@ GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) lints an
 | Path | Role |
 |------|------|
 | `Cargo.toml` / `build.rs` / `app.manifest` | SDK-first manifest (`default = []`, optional `demo-gui`), size-optimized release profile, Windows icon & manifest |
-| `src/lib.rs` / `src/api.rs` / `src/ffi.rs` / `src/cli.rs` | Zero-GUI Rust SDK, 22-function C ABI DLL exports, and CLI / JSON-RPC bridge |
+| `src/lib.rs` / `src/trajectory.rs` / `src/api.rs` / `src/ffi.rs` / `src/cli.rs` | Zero-GUI Rust SDK, multi-mode human trajectory planner, 27-function C ABI DLL exports, and CLI / JSON-RPC bridge |
 | `src/main.rs` | Binary entry point (headless CLI by default; visual Demo when built with `--features demo-gui`) |
 | `src/model.rs` / `src/config.rs` / `src/keys.rs` / `src/i18n.rs` | Grid math, profile storage, key normalization, and bilingual i18n |
 | `src/platform/` / `src/overlay.rs` / `src/workers.rs` | Win32 cursor/pixel ops, click-through overlay, and background workers (clipboard/image codecs gated behind `demo-gui`) |

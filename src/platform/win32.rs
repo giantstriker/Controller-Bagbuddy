@@ -1,12 +1,16 @@
 //! Windows 平台原生接口实现：提供 UAC 提权、闭环平滑移鼠、屏幕取色、按键检测与剪贴板支持。
 
 use crate::i18n::{tr, UiLang};
+use crate::trajectory::{
+    plan_trajectory, MouseMotionConfig, MouseTrajectoryMode, TrajectoryRng,
+};
 #[cfg(feature = "gui")]
 use image::RgbImage;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 #[cfg(feature = "gui")]
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{HANDLE, HWND, POINT};
@@ -169,58 +173,115 @@ fn precise_wait(duration: Duration) {
     }
 }
 
-/// 闭环相对鼠标滑移：多步 `SendInput` 相对位移逼近目标点（兼顾游戏原始输入与加速曲线补偿），末尾 `SetCursorPos` 精确对齐。
-pub fn send_cursor(target_x: i32, target_y: i32) {
+static MOTION_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+struct TimerPeriodGuard;
+
+impl TimerPeriodGuard {
+    fn begin() -> Self {
+        unsafe {
+            timeBeginPeriod(1);
+        }
+        Self
+    }
+}
+
+impl Drop for TimerPeriodGuard {
+    fn drop(&mut self) {
+        unsafe {
+            timeEndPeriod(1);
+        }
+    }
+}
+
+/// 按给定轨迹模式与落点微散布配置执行可抢占闭环相对 `SendInput` 鼠标移动。
+///
+/// - 新方向输入到达时会递增全局代数并立即抢占旧滑移，实现零积压低延迟响应；
+/// - 步进循环维护亚像素浮点残差累加器（`residual_x` / `residual_y`）与 `GetCursorPos` 闭环反馈；
+/// - `HumanFast` / `HumanNatural` 全程仅发 `SendInput` 相对移动（不调用 `SetCursorPos` 瞬移），
+///   末尾对系统指针加速引起的 `1..=4 px` 微偏差做最多 3 步 `1ms` 闭环微修正。
+pub fn send_cursor_with_config(target_x: i32, target_y: i32, motion_config: MouseMotionConfig) {
+    let my_generation = MOTION_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
+    let config = motion_config.sanitized();
+    let mut rng = TrajectoryRng::from_entropy();
+
     let Some((start_x, start_y)) = get_cursor() else {
-        unsafe {
-            let _ = SetCursorPos(target_x, target_y);
+        if config.mode == MouseTrajectoryMode::LinearFast {
+            unsafe {
+                let _ = SetCursorPos(target_x, target_y);
+            }
         }
         return;
     };
-    let total_delta_x = target_x - start_x;
-    let total_delta_y = target_y - start_y;
-    let max_distance = total_delta_x.abs().max(total_delta_y.abs());
-    if max_distance <= 0 {
-        unsafe {
-            let _ = SetCursorPos(target_x, target_y);
+
+    let planned = plan_trajectory(start_x, start_y, target_x, target_y, config, &mut rng);
+    if planned.steps.is_empty() {
+        if config.mode == MouseTrajectoryMode::LinearFast {
+            unsafe {
+                let _ = SetCursorPos(planned.final_x, planned.final_y);
+            }
         }
         return;
     }
 
-    let step_count: i32 = if max_distance < 80 {
-        8
-    } else if max_distance < 250 {
-        14
-    } else if max_distance < 500 {
-        22
-    } else {
-        26
-    };
-    let step_delay = if step_count <= 14 {
-        Duration::from_micros(500)
-    } else if step_count <= 22 {
-        Duration::from_micros(600)
-    } else {
-        Duration::from_micros(700)
-    };
+    // Raise Windows timer resolution to 1ms during the glide; RAII guard ensures timeEndPeriod(1) on preemption.
+    let _timer_guard = TimerPeriodGuard::begin();
+    let mut residual_x = 0.0_f64;
+    let mut residual_y = 0.0_f64;
+    let mut preempted = false;
 
-    // Raise Windows timer resolution to 1ms during the glide so short sleeps stay smooth.
-    unsafe {
-        timeBeginPeriod(1);
+    for step in &planned.steps {
+        if MOTION_GENERATION.load(Ordering::Acquire) != my_generation {
+            preempted = true;
+            break;
+        }
+        let (current_x, current_y) =
+            get_cursor().unwrap_or((step.x.round() as i32, step.y.round() as i32));
+        let desired_dx = (step.x - current_x as f64) + residual_x;
+        let desired_dy = (step.y - current_y as f64) + residual_y;
+        let send_dx = desired_dx.round() as i32;
+        let send_dy = desired_dy.round() as i32;
+        residual_x = desired_dx - send_dx as f64;
+        residual_y = desired_dy - send_dy as f64;
+
+        if send_dx != 0 || send_dy != 0 {
+            send_rel(send_dx, send_dy);
+        }
+        if MOTION_GENERATION.load(Ordering::Acquire) != my_generation {
+            preempted = true;
+            break;
+        }
+        precise_wait(Duration::from_micros(step.wait_micros));
     }
-    for step_index in 1..=step_count {
-        let next_x = start_x as f64 + (total_delta_x as f64) * (step_index as f64) / (step_count as f64);
-        let next_y = start_y as f64 + (total_delta_y as f64) * (step_index as f64) / (step_count as f64);
-        let (current_x, current_y) = get_cursor().unwrap_or((next_x as i32, next_y as i32));
-        send_rel(
-            (next_x - current_x as f64) as i32,
-            (next_y - current_y as f64) as i32,
-        );
-        precise_wait(step_delay);
-    }
-    unsafe {
-        timeEndPeriod(1);
-        let _ = SetCursorPos(target_x, target_y);
+
+    if !preempted && MOTION_GENERATION.load(Ordering::Acquire) == my_generation {
+        match config.mode {
+            MouseTrajectoryMode::LinearFast => unsafe {
+                let _ = SetCursorPos(planned.final_x, planned.final_y);
+            },
+            MouseTrajectoryMode::HumanFast | MouseTrajectoryMode::HumanNatural => {
+                for _ in 0..3 {
+                    if MOTION_GENERATION.load(Ordering::Acquire) != my_generation {
+                        break;
+                    }
+                    let Some((current_x, current_y)) = get_cursor() else {
+                        break;
+                    };
+                    let err_x = planned.final_x - current_x;
+                    let err_y = planned.final_y - current_y;
+                    if err_x == 0 && err_y == 0 {
+                        break;
+                    }
+                    if err_x.abs() > 4 || err_y.abs() > 4 {
+                        break;
+                    }
+                    let corr_dx = err_x.clamp(-2, 2);
+                    let corr_dy = err_y.clamp(-2, 2);
+                    send_rel(corr_dx, corr_dy);
+                    precise_wait(Duration::from_millis(1));
+                }
+            }
+        }
     }
 }
 

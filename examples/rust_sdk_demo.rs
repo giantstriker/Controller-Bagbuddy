@@ -2,7 +2,10 @@
 //!
 //! Run with: `cargo run --example rust_sdk_demo`
 
-use controller_bagbuddy::{BagbuddyCallbacks, BagbuddyEngine, StepOutcome};
+use controller_bagbuddy::{
+    plan_trajectory, BagbuddyCallbacks, BagbuddyEngine, MouseMotionConfig, MouseTrajectoryMode,
+    StepOutcome, TrajectoryRng,
+};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -94,6 +97,46 @@ fn main() -> Result<(), String> {
     engine.set_callbacks(Some(Arc::new(HostCallbacks)));
     engine.set_image_size(Some((1920, 1080)));
     engine.set_cross_region(true);
+
+    // Configure human-like fast trajectory mode (default) and ±2 px landing jitter.
+    engine.set_trajectory_mode(MouseTrajectoryMode::HumanFast);
+    engine.set_landing_jitter_px(2);
+    let fast_motion = engine.mouse_motion_config();
+    println!(
+        "Mouse motion configured: mode={}, landing_jitter_px={}px, duration_scale={:.2}, arc_intensity={:.2}",
+        fast_motion.mode.as_str(),
+        fast_motion.landing_jitter_px,
+        fast_motion.duration_scale,
+        fast_motion.arc_intensity
+    );
+
+    // Preview a WindMouse (HumanNatural) trajectory plan headlessly without moving the OS cursor.
+    engine.set_mouse_motion_config(MouseMotionConfig {
+        mode: MouseTrajectoryMode::HumanNatural,
+        landing_jitter_px: 3,
+        duration_scale: 1.0,
+        arc_intensity: 1.0,
+    });
+    let mut trajectory_rng = TrajectoryRng::from_seed(42);
+    let sample_plan = plan_trajectory(
+        150,
+        125,
+        450,
+        275,
+        engine.mouse_motion_config(),
+        &mut trajectory_rng,
+    );
+    println!(
+        "Previewed '{}' trajectory: {} steps -> final=({}, {})",
+        engine.mouse_motion_config().mode.as_str(),
+        sample_plan.steps.len(),
+        sample_plan.final_x,
+        sample_plan.final_y
+    );
+
+    // Restore crisp HumanFast mode with ±2 px landing jitter for runtime navigation.
+    engine.set_trajectory_mode(MouseTrajectoryMode::HumanFast);
+    engine.set_landing_jitter_px(2);
 
     println!(
         "Initial layout: #{} '{}' ({} layouts, {} regions)",

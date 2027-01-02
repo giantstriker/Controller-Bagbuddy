@@ -4,16 +4,18 @@ use controller_bagbuddy::api::{BagbuddyCallbacks, BagbuddyEngine};
 use controller_bagbuddy::cli::handle_rpc_line;
 // 引入配置文件读写与名称清洗模块。
 use controller_bagbuddy::config;
-// 引入全部 C ABI / FFI 导出函数与步进状态常量。
+// 引入全部 C ABI / FFI 导出函数与步进/轨迹常量。
 use controller_bagbuddy::ffi::{
     bagbuddy_create, bagbuddy_create_from_json, bagbuddy_current_layout, bagbuddy_current_region,
     bagbuddy_destroy, bagbuddy_detect_layout, bagbuddy_export_json, bagbuddy_free_string,
-    bagbuddy_get_current_point, bagbuddy_layout_count, bagbuddy_load_profile,
-    bagbuddy_move_to_current, bagbuddy_region_count, bagbuddy_save_profile,
-    bagbuddy_select_region, bagbuddy_set_cross_region, bagbuddy_set_image_size,
-    bagbuddy_set_mouse_active, bagbuddy_set_overlay, bagbuddy_step, bagbuddy_switch_layout,
-    bagbuddy_version, BAGBUDDY_STEP_BLOCKED, BAGBUDDY_STEP_EMPTY, BAGBUDDY_STEP_MOVED,
-    BAGBUDDY_STEP_SWITCHED_REGION,
+    bagbuddy_get_current_point, bagbuddy_get_landing_jitter, bagbuddy_get_trajectory_mode,
+    bagbuddy_layout_count, bagbuddy_load_profile, bagbuddy_move_to_current, bagbuddy_region_count,
+    bagbuddy_save_profile, bagbuddy_select_region, bagbuddy_set_cross_region,
+    bagbuddy_set_image_size, bagbuddy_set_landing_jitter, bagbuddy_set_motion_params,
+    bagbuddy_set_mouse_active, bagbuddy_set_overlay, bagbuddy_set_trajectory_mode, bagbuddy_step,
+    bagbuddy_switch_layout, bagbuddy_version, BAGBUDDY_STEP_BLOCKED, BAGBUDDY_STEP_EMPTY,
+    BAGBUDDY_STEP_MOVED, BAGBUDDY_STEP_SWITCHED_REGION, BAGBUDDY_TRAJECTORY_HUMAN_FAST,
+    BAGBUDDY_TRAJECTORY_HUMAN_NATURAL, BAGBUDDY_TRAJECTORY_LINEAR_FAST,
 };
 // 引入国际化双语翻译与语言持久化接口。
 use controller_bagbuddy::i18n::{load_ui_lang, save_ui_lang, tr_en, tr_zh, UiLang, ALL_I18N_KEYS};
@@ -26,6 +28,10 @@ use controller_bagbuddy::model::{
     clear_region_links, compute_region, direction_by_centers, fix_region_links, link_regions_auto,
     preset_name_for, step_navigation, Direction, FeaturePoint, Layout, ProfileConfig, Region,
     StepOutcome,
+};
+// 引入多档拟人鼠标轨迹规划器、随机源与配置类型。
+use controller_bagbuddy::trajectory::{
+    plan_trajectory, sample_landing_point, MouseMotionConfig, MouseTrajectoryMode, TrajectoryRng,
 };
 // 引入 serde_json 用于校验 JSON-RPC 响应结构。
 use serde_json::Value;
@@ -399,6 +405,7 @@ fn feature_point_tolerance_and_presets() {
         }],
         hotkeys: default_hotkeys(),
         cross_region: false,
+        ..Default::default()
     }
     .normalized();
     assert!(prof.cross_region);
@@ -780,5 +787,446 @@ fn cli_json_rpc_commands_id_passthrough_and_errors() {
     assert!(q);
 
     // 清理临时测试目录。
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// 计算轨迹点到起止弦直线的垂直距离（像素）。
+fn perpendicular_distance_to_chord(
+    point_x: f64,
+    point_y: f64,
+    start_x: f64,
+    start_y: f64,
+    end_x: f64,
+    end_y: f64,
+) -> f64 {
+    let chord_dx = end_x - start_x;
+    let chord_dy = end_y - start_y;
+    let chord_len = (chord_dx * chord_dx + chord_dy * chord_dy).sqrt();
+    if chord_len <= 1e-9 {
+        return ((point_x - start_x).powi(2) + (point_y - start_y).powi(2)).sqrt();
+    }
+    ((point_x - start_x) * chord_dy - (point_y - start_y) * chord_dx).abs() / chord_len
+}
+
+// 计算轨迹点沿起止弦方向的归一化投影进度（0.0 为起点，1.0 为终点）。
+fn chord_projection_progress(
+    point_x: f64,
+    point_y: f64,
+    start_x: f64,
+    start_y: f64,
+    end_x: f64,
+    end_y: f64,
+) -> f64 {
+    let chord_dx = end_x - start_x;
+    let chord_dy = end_y - start_y;
+    let chord_len_sq = chord_dx * chord_dx + chord_dy * chord_dy;
+    if chord_len_sq <= 1e-9 {
+        return 1.0;
+    }
+    ((point_x - start_x) * chord_dx + (point_y - start_y) * chord_dy) / chord_len_sq
+}
+
+// 测试 13：校验 HumanFast 拟人极速轨迹的弧线曲率、前段速度峰值非对称分布、落点微散布与零距离空步进。
+#[test]
+fn trajectory_human_fast_curve_asymmetry_jitter_and_zero_distance() {
+    let mut rng = TrajectoryRng::from_seed(20270102);
+
+    // 1. 零距离且无散布时应直接返回空步骤且落点等于目标点。
+    let exact_fast_config = MouseMotionConfig {
+        mode: MouseTrajectoryMode::HumanFast,
+        landing_jitter_px: 0,
+        duration_scale: 1.0,
+        arc_intensity: 1.0,
+    };
+    let zero_plan = plan_trajectory(320, 240, 320, 240, exact_fast_config, &mut rng);
+    assert_eq!((zero_plan.final_x, zero_plan.final_y), (320, 240));
+    assert!(zero_plan.steps.is_empty());
+
+    // 2. landing_jitter_px == 0 时终值精确命中 (target_x, target_y)，且 arc_intensity > 0 产生非直线弧度。
+    let (start_x, start_y) = (100, 120);
+    let (target_x, target_y) = (520, 360);
+    let curved_plan = plan_trajectory(
+        start_x,
+        start_y,
+        target_x,
+        target_y,
+        exact_fast_config,
+        &mut rng,
+    );
+    assert_eq!((curved_plan.final_x, curved_plan.final_y), (target_x, target_y));
+    assert!(curved_plan.steps.len() >= 10);
+
+    let last_step = *curved_plan.steps.last().unwrap();
+    assert!((last_step.x - target_x as f64).abs() < 1e-6);
+    assert!((last_step.y - target_y as f64).abs() < 1e-6);
+
+    let mut max_perp_deviation = 0.0_f64;
+    for step in &curved_plan.steps {
+        assert!(step.x.is_finite() && step.y.is_finite());
+        assert!(step.wait_micros > 0);
+        let deviation = perpendicular_distance_to_chord(
+            step.x,
+            step.y,
+            start_x as f64,
+            start_y as f64,
+            target_x as f64,
+            target_y as f64,
+        );
+        if deviation > max_perp_deviation {
+            max_perp_deviation = deviation;
+        }
+    }
+    assert!(
+        max_perp_deviation > 2.0,
+        "HumanFast with arc_intensity=1.0 must curve away from straight chord (got {max_perp_deviation:.3}px)"
+    );
+
+    // 3. 校验非对称最小急动度曲线：前半程推进距离显著超过总路程一半，且单步位移峰值出现在前半段。
+    let midpoint_index = (curved_plan.steps.len() - 1) / 2;
+    let midpoint_step = curved_plan.steps[midpoint_index];
+    let midpoint_progress = chord_projection_progress(
+        midpoint_step.x,
+        midpoint_step.y,
+        start_x as f64,
+        start_y as f64,
+        target_x as f64,
+        target_y as f64,
+    );
+    assert!(
+        midpoint_progress > 0.56,
+        "Asymmetric HumanFast curve should cover >56% chord distance by midpoint (got {midpoint_progress:.3})"
+    );
+
+    let mut previous_x = start_x as f64;
+    let mut previous_y = start_y as f64;
+    let mut peak_step_index = 0usize;
+    let mut peak_step_distance = -1.0_f64;
+    for (step_index, step) in curved_plan.steps.iter().enumerate() {
+        let step_distance = ((step.x - previous_x).powi(2) + (step.y - previous_y).powi(2)).sqrt();
+        if step_distance > peak_step_distance {
+            peak_step_distance = step_distance;
+            peak_step_index = step_index;
+        }
+        previous_x = step.x;
+        previous_y = step.y;
+    }
+    assert!(
+        peak_step_index < (curved_plan.steps.len() * 3) / 5,
+        "Velocity peak index {peak_step_index} should appear in early portion of {} steps",
+        curved_plan.steps.len()
+    );
+
+    // 4. 校验 landing_jitter_px > 0 时全部抽样落点严格落在 ±jitter_px 圆盘内，且非恒定零偏移。
+    let jitter_px = 4u8;
+    let jitter_config = MouseMotionConfig {
+        mode: MouseTrajectoryMode::HumanFast,
+        landing_jitter_px: jitter_px,
+        duration_scale: 1.0,
+        arc_intensity: 1.0,
+    };
+    let mut saw_nonzero_jitter = false;
+    for sample_seed in 1..=64u64 {
+        let mut seeded_rng = TrajectoryRng::from_seed(sample_seed * 97 + 13);
+        let (sampled_x, sampled_y) = sample_landing_point(400, 300, jitter_px, &mut seeded_rng);
+        let sample_dx = sampled_x - 400;
+        let sample_dy = sampled_y - 300;
+        assert!(sample_dx.abs() <= jitter_px as i32 && sample_dy.abs() <= jitter_px as i32);
+        assert!(sample_dx * sample_dx + sample_dy * sample_dy <= (jitter_px as i32).pow(2));
+
+        let jittered_plan =
+            plan_trajectory(120, 140, 400, 300, jitter_config, &mut seeded_rng);
+        let offset_x = jittered_plan.final_x - 400;
+        let offset_y = jittered_plan.final_y - 300;
+        assert!(offset_x.abs() <= jitter_px as i32 && offset_y.abs() <= jitter_px as i32);
+        assert!(offset_x * offset_x + offset_y * offset_y <= (jitter_px as i32).pow(2));
+        if offset_x != 0 || offset_y != 0 {
+            saw_nonzero_jitter = true;
+        }
+        let terminal_step = *jittered_plan.steps.last().unwrap();
+        assert!((terminal_step.x - jittered_plan.final_x as f64).abs() < 1e-6);
+        assert!((terminal_step.y - jittered_plan.final_y as f64).abs() < 1e-6);
+    }
+    assert!(saw_nonzero_jitter);
+}
+
+// 测试 14：校验 HumanNatural (WindMouse) 模式在短/中/长距离下的收敛性、步数上限 (<= 160) 与落点散布。
+#[test]
+fn trajectory_human_natural_windmouse_convergence_and_step_cap() {
+    let distance_cases = [
+        (100, 100, 132, 118),  // 短距离 (~36px)
+        (100, 100, 250, 210),  // 中距离 (~186px)
+        (80, 90, 680, 490),    // 长距离 (~721px >= 250px，覆盖过冲回拉分支)
+        (20, 30, 1620, 930),   // 跨全屏超长距离 (~1836px)
+    ];
+
+    for &(start_x, start_y, target_x, target_y) in &distance_cases {
+        for seed in 1..=24u64 {
+            let jitter_px = if seed % 2 == 0 { 0 } else { 3 };
+            let wind_config = MouseMotionConfig {
+                mode: MouseTrajectoryMode::HumanNatural,
+                landing_jitter_px: jitter_px,
+                duration_scale: 1.0,
+                arc_intensity: 1.0,
+            };
+            let mut rng = TrajectoryRng::from_seed(seed * 131 + 7);
+            let planned =
+                plan_trajectory(start_x, start_y, target_x, target_y, wind_config, &mut rng);
+
+            assert!(!planned.steps.is_empty());
+            assert!(
+                planned.steps.len() <= 160,
+                "WindMouse steps ({}) exceeded 160 cap for case ({start_x},{start_y})->({target_x},{target_y})",
+                planned.steps.len()
+            );
+
+            let offset_x = planned.final_x - target_x;
+            let offset_y = planned.final_y - target_y;
+            assert!(offset_x.abs() <= jitter_px as i32 && offset_y.abs() <= jitter_px as i32);
+            assert!(offset_x * offset_x + offset_y * offset_y <= (jitter_px as i32).pow(2));
+
+            for step in &planned.steps {
+                assert!(step.x.is_finite() && step.y.is_finite());
+                assert!(step.wait_micros > 0);
+            }
+            let final_step = *planned.steps.last().unwrap();
+            assert!((final_step.x - planned.final_x as f64).abs() < 1e-6);
+            assert!((final_step.y - planned.final_y as f64).abs() < 1e-6);
+        }
+    }
+}
+
+// 测试 15：校验 LinearFast 快速直线模式的共线性、单调前进与自适应步数分级。
+#[test]
+fn trajectory_linear_fast_colinear_monotonic_and_step_counts() {
+    let linear_config = MouseMotionConfig {
+        mode: MouseTrajectoryMode::LinearFast,
+        landing_jitter_px: 0,
+        duration_scale: 1.0,
+        arc_intensity: 1.0,
+    };
+    let mut rng = TrajectoryRng::from_seed(77);
+
+    let short_plan = plan_trajectory(100, 100, 130, 120, linear_config, &mut rng);
+    let medium_plan = plan_trajectory(100, 100, 260, 200, linear_config, &mut rng);
+    let long_plan = plan_trajectory(100, 100, 1100, 700, linear_config, &mut rng);
+
+    assert!((8..=26).contains(&short_plan.steps.len()));
+    assert!((8..=26).contains(&medium_plan.steps.len()));
+    assert!((8..=26).contains(&long_plan.steps.len()));
+    assert!(short_plan.steps.len() <= medium_plan.steps.len());
+    assert!(medium_plan.steps.len() <= long_plan.steps.len());
+
+    let mut previous_progress = 0.0_f64;
+    for step in &long_plan.steps {
+        let perp_error =
+            perpendicular_distance_to_chord(step.x, step.y, 100.0, 100.0, 1100.0, 700.0);
+        assert!(
+            perp_error < 1e-5,
+            "LinearFast step deviated from straight line by {perp_error}"
+        );
+        let progress = chord_projection_progress(step.x, step.y, 100.0, 100.0, 1100.0, 700.0);
+        assert!(
+            progress + 1e-9 >= previous_progress && progress <= 1.0 + 1e-9,
+            "LinearFast progress must be monotonic: prev={previous_progress}, cur={progress}"
+        );
+        previous_progress = progress;
+    }
+    assert!((previous_progress - 1.0).abs() < 1e-6);
+}
+
+// 测试 16：全面验证轨迹配置在 ProfileConfig JSON 兼容反序列化、Rust SDK、C FFI 与 JSON-RPC 中的端到端协同。
+#[test]
+fn trajectory_sdk_ffi_rpc_and_profile_json_roundtrip() {
+    // 1. 模式枚举字符串与 FFI 状态码互转及非法值拒绝。
+    for (mode, expected_name, expected_code) in [
+        (
+            MouseTrajectoryMode::LinearFast,
+            "linear_fast",
+            BAGBUDDY_TRAJECTORY_LINEAR_FAST,
+        ),
+        (
+            MouseTrajectoryMode::HumanFast,
+            "human_fast",
+            BAGBUDDY_TRAJECTORY_HUMAN_FAST,
+        ),
+        (
+            MouseTrajectoryMode::HumanNatural,
+            "human_natural",
+            BAGBUDDY_TRAJECTORY_HUMAN_NATURAL,
+        ),
+    ] {
+        assert_eq!(mode.as_str(), expected_name);
+        assert_eq!(MouseTrajectoryMode::from_str_lossy(expected_name), Some(mode));
+        assert_eq!(mode.to_ffi_code(), expected_code);
+        assert_eq!(MouseTrajectoryMode::from_ffi_code(expected_code), Some(mode));
+    }
+    assert_eq!(MouseTrajectoryMode::from_str_lossy("invalid_mode"), None);
+    assert_eq!(MouseTrajectoryMode::from_ffi_code(-1), None);
+    assert_eq!(MouseTrajectoryMode::from_ffi_code(99), None);
+
+    // 2. 默认配置与 sanitized 参数边界钳制。
+    let default_motion = MouseMotionConfig::default();
+    assert_eq!(default_motion.mode, MouseTrajectoryMode::HumanFast);
+    assert_eq!(default_motion.landing_jitter_px, 2);
+    assert!((default_motion.duration_scale - 1.0).abs() < 1e-9);
+    assert!((default_motion.arc_intensity - 1.0).abs() < 1e-9);
+
+    let clamped_motion = MouseMotionConfig {
+        mode: MouseTrajectoryMode::HumanNatural,
+        landing_jitter_px: 200,
+        duration_scale: 0.01,
+        arc_intensity: 9.5,
+    }
+    .sanitized();
+    assert_eq!(clamped_motion.landing_jitter_px, 32);
+    assert!((clamped_motion.duration_scale - 0.25).abs() < 1e-9);
+    assert!((clamped_motion.arc_intensity - 2.5).abs() < 1e-9);
+
+    // 3. 旧版 JSON 缺省 mouse_motion 字段时自动反序列化为 HumanFast + ±2px，且自定义字段可无损往返。
+    let legacy_engine = BagbuddyEngine::from_json(&sample_two_region_json()).unwrap();
+    assert_eq!(
+        legacy_engine.mouse_motion_config(),
+        MouseMotionConfig::default()
+    );
+
+    let dir = temp_test_dir("traj_e2e");
+    let mut sdk_engine = BagbuddyEngine::new(&dir);
+    assert_eq!(sdk_engine.mouse_motion_config().mode, MouseTrajectoryMode::HumanFast);
+    assert_eq!(sdk_engine.mouse_motion_config().landing_jitter_px, 2);
+
+    sdk_engine.set_trajectory_mode(MouseTrajectoryMode::HumanNatural);
+    sdk_engine.set_landing_jitter_px(5);
+    assert_eq!(
+        sdk_engine.mouse_motion_config().mode,
+        MouseTrajectoryMode::HumanNatural
+    );
+    assert_eq!(sdk_engine.mouse_motion_config().landing_jitter_px, 5);
+
+    sdk_engine.set_mouse_motion_config(MouseMotionConfig {
+        mode: MouseTrajectoryMode::LinearFast,
+        landing_jitter_px: 3,
+        duration_scale: 1.5,
+        arc_intensity: 0.6,
+    });
+    sdk_engine.save_profile().unwrap();
+    let active_profile = sdk_engine.active_config().to_string();
+    let exported_json = sdk_engine.export_json().unwrap();
+    let reloaded_engine = BagbuddyEngine::from_json(&exported_json).unwrap();
+    assert_eq!(
+        reloaded_engine.mouse_motion_config().mode,
+        MouseTrajectoryMode::LinearFast
+    );
+    assert_eq!(reloaded_engine.mouse_motion_config().landing_jitter_px, 3);
+    assert!((reloaded_engine.mouse_motion_config().duration_scale - 1.5).abs() < 1e-9);
+    assert!((reloaded_engine.mouse_motion_config().arc_intensity - 0.6).abs() < 1e-9);
+
+    let mut disk_reloaded = BagbuddyEngine::new(&dir);
+    disk_reloaded.load_profile(&active_profile).unwrap();
+    assert_eq!(
+        disk_reloaded.mouse_motion_config(),
+        reloaded_engine.mouse_motion_config()
+    );
+
+    // 4. C ABI FFI 轨迹与落点微散布读写、参数钳制以及空指针/非法枚举值安全防护。
+    unsafe {
+        assert_eq!(bagbuddy_get_trajectory_mode(ptr::null()), -1);
+        assert_eq!(
+            bagbuddy_set_trajectory_mode(ptr::null_mut(), BAGBUDDY_TRAJECTORY_HUMAN_FAST),
+            0
+        );
+        assert_eq!(bagbuddy_get_landing_jitter(ptr::null()), -1);
+        assert_eq!(bagbuddy_set_landing_jitter(ptr::null_mut(), 2), 0);
+        assert_eq!(
+            bagbuddy_set_motion_params(ptr::null_mut(), BAGBUDDY_TRAJECTORY_HUMAN_FAST, 2, 1.0, 1.0),
+            0
+        );
+
+        let sample_c = CString::new(sample_two_region_json()).unwrap();
+        let handle = bagbuddy_create_from_json(sample_c.as_ptr());
+        assert!(!handle.is_null());
+        assert_eq!(
+            bagbuddy_get_trajectory_mode(handle),
+            BAGBUDDY_TRAJECTORY_HUMAN_FAST
+        );
+        assert_eq!(bagbuddy_get_landing_jitter(handle), 2);
+
+        assert_eq!(
+            bagbuddy_set_trajectory_mode(handle, BAGBUDDY_TRAJECTORY_HUMAN_NATURAL),
+            1
+        );
+        assert_eq!(
+            bagbuddy_get_trajectory_mode(handle),
+            BAGBUDDY_TRAJECTORY_HUMAN_NATURAL
+        );
+        // 非法轨迹枚举码应被安全拒绝且不破坏原模式。
+        assert_eq!(bagbuddy_set_trajectory_mode(handle, 42), 0);
+        assert_eq!(
+            bagbuddy_get_trajectory_mode(handle),
+            BAGBUDDY_TRAJECTORY_HUMAN_NATURAL
+        );
+
+        assert_eq!(bagbuddy_set_landing_jitter(handle, 6), 1);
+        assert_eq!(bagbuddy_get_landing_jitter(handle), 6);
+
+        assert_eq!(
+            bagbuddy_set_motion_params(handle, BAGBUDDY_TRAJECTORY_LINEAR_FAST, 4, 1.25, 0.8),
+            1
+        );
+        assert_eq!(
+            bagbuddy_get_trajectory_mode(handle),
+            BAGBUDDY_TRAJECTORY_LINEAR_FAST
+        );
+        assert_eq!(bagbuddy_get_landing_jitter(handle), 4);
+        assert_eq!(bagbuddy_set_motion_params(handle, -9, 2, 1.0, 1.0), 0);
+        assert_eq!(
+            bagbuddy_get_trajectory_mode(handle),
+            BAGBUDDY_TRAJECTORY_LINEAR_FAST
+        );
+
+        bagbuddy_destroy(handle);
+    }
+
+    // 5. JSON-RPC status 字段检查与 set_motion 正常修改及非法模式报错。
+    let mut rpc_engine = BagbuddyEngine::from_json(&sample_two_region_json()).unwrap();
+    let call_rpc = |eng: &mut BagbuddyEngine, request: &str| -> Value {
+        let (response_line, should_quit) = handle_rpc_line(eng, request);
+        assert!(!should_quit);
+        serde_json::from_str(&response_line).expect("valid JSON-RPC response")
+    };
+
+    let status_initial = call_rpc(&mut rpc_engine, r#"{"cmd":"status","id":1}"#);
+    assert_eq!(status_initial["ok"], true);
+    assert_eq!(status_initial["trajectory_mode"], "human_fast");
+    assert_eq!(status_initial["landing_jitter_px"], 2);
+
+    let set_resp = call_rpc(
+        &mut rpc_engine,
+        r#"{"cmd":"set_motion","mode":"human_natural","jitter_px":5,"duration_scale":1.2,"arc_intensity":0.9,"id":2}"#,
+    );
+    assert_eq!(set_resp["ok"], true);
+    assert_eq!(set_resp["id"], 2);
+    assert_eq!(rpc_engine.mouse_motion_config().mode, MouseTrajectoryMode::HumanNatural);
+    assert_eq!(rpc_engine.mouse_motion_config().landing_jitter_px, 5);
+
+    let status_updated = call_rpc(&mut rpc_engine, r#"{"cmd":"status"}"#);
+    assert_eq!(status_updated["trajectory_mode"], "human_natural");
+    assert_eq!(status_updated["landing_jitter_px"], 5);
+
+    let alias_resp = call_rpc(
+        &mut rpc_engine,
+        r#"{"cmd":"set_motion","trajectory_mode":"linear_fast","landing_jitter_px":0}"#,
+    );
+    assert_eq!(alias_resp["ok"], true);
+    assert_eq!(rpc_engine.mouse_motion_config().mode, MouseTrajectoryMode::LinearFast);
+    assert_eq!(rpc_engine.mouse_motion_config().landing_jitter_px, 0);
+
+    let invalid_resp = call_rpc(
+        &mut rpc_engine,
+        r#"{"cmd":"set_motion","mode":"unknown_curve","id":3}"#,
+    );
+    assert_eq!(invalid_resp["ok"], false);
+    assert_eq!(invalid_resp["id"], 3);
+    assert_eq!(rpc_engine.mouse_motion_config().mode, MouseTrajectoryMode::LinearFast);
+
     let _ = std::fs::remove_dir_all(dir);
 }
