@@ -203,8 +203,8 @@ impl Region {
         let rows = self.rows.max(1);
         let box_w = self.rx2 - self.rx1;
         let box_h = self.ry2 - self.ry1;
-        let cw = parse_pos_float(&self.cell_w).unwrap_or_else(|| box_w / cols as f64);
-        let ch = parse_pos_float(&self.cell_h).unwrap_or_else(|| box_h / rows as f64);
+        let cw = parse_pos_float(&self.cell_w).unwrap_or(box_w / cols as f64);
+        let ch = parse_pos_float(&self.cell_h).unwrap_or(box_h / rows as f64);
         (cols, rows, cw, ch)
     }
 
@@ -609,11 +609,12 @@ pub fn linked_neighbor_indices(regions: &[Region], cur: usize) -> Vec<usize> {
     };
     let mut out = Vec::new();
     let mut seen = HashSet::new();
-    for opt in [reg.link_left, reg.link_right, reg.link_up, reg.link_down] {
-        if let Some(j) = opt {
-            if j < regions.len() && seen.insert(j) {
-                out.push(j);
-            }
+    for j in [reg.link_left, reg.link_right, reg.link_up, reg.link_down]
+        .into_iter()
+        .flatten()
+    {
+        if j < regions.len() && seen.insert(j) {
+            out.push(j);
         }
     }
     out

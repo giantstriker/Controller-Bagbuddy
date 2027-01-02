@@ -196,6 +196,12 @@ mod win_impl {
         }
     }
 
+    impl Default for ScreenOverlay {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
     impl Drop for ScreenOverlay {
         fn drop(&mut self) {
             if let Some(hwnd) = self.hwnd() {
@@ -389,7 +395,7 @@ mod win_impl {
                                 rgb(0xFF, 0xFF, 0xFF)
                             };
                             let border_w = if reg.active { 3 } else { 1 };
-                            let pen_border = CreatePen(PS_SOLID as i32, border_w, color);
+                            let pen_border = CreatePen(PS_SOLID, border_w, color);
                             let old_pen = SelectObject(mem_dc, pen_border);
                             MoveToEx(mem_dc, reg.x1, reg.y1, std::ptr::null_mut());
                             LineTo(mem_dc, reg.x2, reg.y1);
@@ -399,7 +405,7 @@ mod win_impl {
                             SelectObject(mem_dc, old_pen);
                             DeleteObject(pen_border);
 
-                            let pen_grid = CreatePen(PS_SOLID as i32, 1, color);
+                            let pen_grid = CreatePen(PS_SOLID, 1, color);
                             let old_pen2 = SelectObject(mem_dc, pen_grid);
                             for &xx in &reg.v_lines {
                                 MoveToEx(mem_dc, xx, reg.y1, std::ptr::null_mut());
@@ -470,6 +476,12 @@ mod stub_impl {
         }
         pub fn is_visible(&self) -> bool {
             self.visible.load(Ordering::Acquire)
+        }
+    }
+
+    impl Default for ScreenOverlay {
+        fn default() -> Self {
+            Self::new()
         }
     }
 }

@@ -76,6 +76,9 @@ fn point_from_opt(opt: Option<(i32, i32)>) -> BagbuddyPoint {
 }
 
 /// 从指定配置目录创建引擎句柄（`app_dir` 为空时使用默认运行目录）。
+///
+/// # Safety
+/// `app_dir` 必须为 NULL 或指向有效的以 NUL 结尾的 UTF-8 C 字符串。
 #[no_mangle]
 pub unsafe extern "C" fn bagbuddy_create(app_dir: *const c_char) -> *mut BagbuddyHandle {
     catch_unwind(AssertUnwindSafe(|| {
@@ -92,6 +95,9 @@ pub unsafe extern "C" fn bagbuddy_create(app_dir: *const c_char) -> *mut Bagbudd
 }
 
 /// 从 UTF-8 JSON 字符串创建内存态引擎句柄（失败返回 NULL）。
+///
+/// # Safety
+/// `json` 必须为 NULL 或指向有效的以 NUL 结尾的 UTF-8 C 字符串。
 #[no_mangle]
 pub unsafe extern "C" fn bagbuddy_create_from_json(json: *const c_char) -> *mut BagbuddyHandle {
     catch_unwind(AssertUnwindSafe(|| {
@@ -107,6 +113,9 @@ pub unsafe extern "C" fn bagbuddy_create_from_json(json: *const c_char) -> *mut 
 }
 
 /// 销毁引擎句柄并释放关联资源（NULL 安全）。
+///
+/// # Safety
+/// `handle` 必须为 NULL 或由 `bagbuddy_create*` 返回且尚未销毁的有效句柄指针。
 #[no_mangle]
 pub unsafe extern "C" fn bagbuddy_destroy(handle: *mut BagbuddyHandle) {
     if handle.is_null() {
@@ -118,6 +127,9 @@ pub unsafe extern "C" fn bagbuddy_destroy(handle: *mut BagbuddyHandle) {
 }
 
 /// 按名称加载配置文件（成功返回 1，失败返回 0）。
+///
+/// # Safety
+/// `handle` 须为 NULL 或有效可变句柄；`name` 须为 NULL 或有效的 NUL 结尾 C 字符串。
 #[no_mangle]
 pub unsafe extern "C" fn bagbuddy_load_profile(
     handle: *mut BagbuddyHandle,
@@ -141,6 +153,9 @@ pub unsafe extern "C" fn bagbuddy_load_profile(
 }
 
 /// 保存当前配置到磁盘（成功返回 1，失败返回 0）。
+///
+/// # Safety
+/// `handle` 必须为 NULL 或有效句柄指针。
 #[no_mangle]
 pub unsafe extern "C" fn bagbuddy_save_profile(handle: *mut BagbuddyHandle) -> i32 {
     if handle.is_null() {
@@ -158,6 +173,9 @@ pub unsafe extern "C" fn bagbuddy_save_profile(handle: *mut BagbuddyHandle) -> i
 }
 
 /// 导出当前配置为堆分配的 JSON C 字符串，须调用 `bagbuddy_free_string` 释放。
+///
+/// # Safety
+/// `handle` 必须为 NULL 或有效句柄指针。
 #[no_mangle]
 pub unsafe extern "C" fn bagbuddy_export_json(handle: *const BagbuddyHandle) -> *mut c_char {
     if handle.is_null() {
@@ -174,6 +192,9 @@ pub unsafe extern "C" fn bagbuddy_export_json(handle: *const BagbuddyHandle) -> 
 }
 
 /// 释放由 `bagbuddy_export_json` 返回的字符串内存（NULL 安全）。
+///
+/// # Safety
+/// `ptr` 必须为 NULL 或由 `bagbuddy_export_json` 分配且尚未释放的指针。
 #[no_mangle]
 pub unsafe extern "C" fn bagbuddy_free_string(ptr: *mut c_char) {
     if ptr.is_null() {
@@ -184,6 +205,8 @@ pub unsafe extern "C" fn bagbuddy_free_string(ptr: *mut c_char) {
     }));
 }
 
+/// # Safety
+/// `handle` 必须为 NULL 或有效句柄指针。
 #[no_mangle]
 pub unsafe extern "C" fn bagbuddy_layout_count(handle: *const BagbuddyHandle) -> usize {
     if handle.is_null() {
@@ -192,6 +215,8 @@ pub unsafe extern "C" fn bagbuddy_layout_count(handle: *const BagbuddyHandle) ->
     catch_unwind(AssertUnwindSafe(|| (&*handle).engine.layouts().len())).unwrap_or(0)
 }
 
+/// # Safety
+/// `handle` 必须为 NULL 或有效句柄指针。
 #[no_mangle]
 pub unsafe extern "C" fn bagbuddy_current_layout(handle: *const BagbuddyHandle) -> usize {
     if handle.is_null() {
@@ -200,6 +225,8 @@ pub unsafe extern "C" fn bagbuddy_current_layout(handle: *const BagbuddyHandle) 
     catch_unwind(AssertUnwindSafe(|| (&*handle).engine.current_layout_index())).unwrap_or(0)
 }
 
+/// # Safety
+/// `handle` 必须为 NULL 或有效可变句柄指针。
 #[no_mangle]
 pub unsafe extern "C" fn bagbuddy_switch_layout(handle: *mut BagbuddyHandle, idx: usize) -> i32 {
     if handle.is_null() {
@@ -215,6 +242,8 @@ pub unsafe extern "C" fn bagbuddy_switch_layout(handle: *mut BagbuddyHandle, idx
     .unwrap_or(0)
 }
 
+/// # Safety
+/// `handle` 必须为 NULL 或有效句柄指针。
 #[no_mangle]
 pub unsafe extern "C" fn bagbuddy_region_count(handle: *const BagbuddyHandle) -> usize {
     if handle.is_null() {
@@ -223,6 +252,8 @@ pub unsafe extern "C" fn bagbuddy_region_count(handle: *const BagbuddyHandle) ->
     catch_unwind(AssertUnwindSafe(|| (&*handle).engine.regions().len())).unwrap_or(0)
 }
 
+/// # Safety
+/// `handle` 必须为 NULL 或有效句柄指针。
 #[no_mangle]
 pub unsafe extern "C" fn bagbuddy_current_region(handle: *const BagbuddyHandle) -> usize {
     if handle.is_null() {
@@ -231,6 +262,8 @@ pub unsafe extern "C" fn bagbuddy_current_region(handle: *const BagbuddyHandle) 
     catch_unwind(AssertUnwindSafe(|| (&*handle).engine.current_region_index())).unwrap_or(0)
 }
 
+/// # Safety
+/// `handle` 必须为 NULL 或有效可变句柄指针。
 #[no_mangle]
 pub unsafe extern "C" fn bagbuddy_select_region(handle: *mut BagbuddyHandle, idx: usize) -> i32 {
     if handle.is_null() {
@@ -247,6 +280,9 @@ pub unsafe extern "C" fn bagbuddy_select_region(handle: *mut BagbuddyHandle, idx
 }
 
 /// 设置参考截图尺寸（宽或高为 0 时清除，恢复 1:1 映射）。
+///
+/// # Safety
+/// `handle` 必须为 NULL 或有效可变句柄指针。
 #[no_mangle]
 pub unsafe extern "C" fn bagbuddy_set_image_size(
     handle: *mut BagbuddyHandle,
@@ -266,6 +302,8 @@ pub unsafe extern "C" fn bagbuddy_set_image_size(
     }));
 }
 
+/// # Safety
+/// `handle` 必须为 NULL 或有效可变句柄指针。
 #[no_mangle]
 pub unsafe extern "C" fn bagbuddy_set_cross_region(handle: *mut BagbuddyHandle, enabled: u8) {
     if handle.is_null() {
@@ -276,6 +314,8 @@ pub unsafe extern "C" fn bagbuddy_set_cross_region(handle: *mut BagbuddyHandle, 
     }));
 }
 
+/// # Safety
+/// `handle` 必须为 NULL 或有效可变句柄指针。
 #[no_mangle]
 pub unsafe extern "C" fn bagbuddy_set_mouse_active(handle: *mut BagbuddyHandle, enabled: u8) {
     if handle.is_null() {
@@ -286,6 +326,8 @@ pub unsafe extern "C" fn bagbuddy_set_mouse_active(handle: *mut BagbuddyHandle, 
     }));
 }
 
+/// # Safety
+/// `handle` 必须为 NULL 或有效可变句柄指针。
 #[no_mangle]
 pub unsafe extern "C" fn bagbuddy_set_overlay(handle: *mut BagbuddyHandle, enabled: u8) {
     if handle.is_null() {
@@ -297,6 +339,9 @@ pub unsafe extern "C" fn bagbuddy_set_overlay(handle: *mut BagbuddyHandle, enabl
 }
 
 /// 按 `(dcol, drow)` 步进格子，返回状态码、目标索引与映射屏幕坐标。
+///
+/// # Safety
+/// `handle` 必须为 NULL 或有效可变句柄指针。
 #[no_mangle]
 pub unsafe extern "C" fn bagbuddy_step(
     handle: *mut BagbuddyHandle,
@@ -340,6 +385,9 @@ pub unsafe extern "C" fn bagbuddy_step(
 }
 
 /// 将系统光标平滑移动到当前选中格子并返回目标屏幕坐标。
+///
+/// # Safety
+/// `handle` 必须为 NULL 或有效可变句柄指针。
 #[no_mangle]
 pub unsafe extern "C" fn bagbuddy_move_to_current(handle: *mut BagbuddyHandle) -> BagbuddyPoint {
     if handle.is_null() {
@@ -352,6 +400,9 @@ pub unsafe extern "C" fn bagbuddy_move_to_current(handle: *mut BagbuddyHandle) -
 }
 
 /// 查询当前选中格子的映射屏幕坐标（不移动系统光标）。
+///
+/// # Safety
+/// `handle` 必须为 NULL 或有效句柄指针。
 #[no_mangle]
 pub unsafe extern "C" fn bagbuddy_get_current_point(
     handle: *const BagbuddyHandle,
@@ -366,6 +417,9 @@ pub unsafe extern "C" fn bagbuddy_get_current_point(
 }
 
 /// 执行单次屏幕特征点匹配（命中返回 `>= 0` 的界面索引，未命中返回 `-1`）。
+///
+/// # Safety
+/// `handle` 必须为 NULL 或有效可变句柄指针。
 #[no_mangle]
 pub unsafe extern "C" fn bagbuddy_detect_layout(handle: *mut BagbuddyHandle) -> i32 {
     if handle.is_null() {

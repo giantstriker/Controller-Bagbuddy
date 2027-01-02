@@ -474,7 +474,8 @@ fn draw_link_arrows(
         return;
     }
     // Group directed links by unordered pair (min, max) so bidirectional links draw once.
-    let mut edges: BTreeMap<(usize, usize), Vec<(usize, usize, &'static str)>> = BTreeMap::new();
+    type EdgeList = Vec<(usize, usize, &'static str)>;
+    let mut edges: BTreeMap<(usize, usize), EdgeList> = BTreeMap::new();
     for (i, r) in regions.iter().enumerate() {
         for (opt, label) in [
             (r.link_right, "右"),

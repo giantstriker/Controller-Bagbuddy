@@ -1155,12 +1155,10 @@ impl BagbuddyApp {
                             Some(CaptureTarget::Hotkey(act)) => {
                                 hdlg.keys.insert(act, val);
                             }
-                            Some(CaptureTarget::Layout(idx)) => {
-                                if idx < hdlg.layout_keys.len() {
-                                    hdlg.layout_keys[idx] = val;
-                                }
+                            Some(CaptureTarget::Layout(idx)) if idx < hdlg.layout_keys.len() => {
+                                hdlg.layout_keys[idx] = val;
                             }
-                            None => {}
+                            _ => {}
                         }
                         hdlg.hint.clear();
                     }

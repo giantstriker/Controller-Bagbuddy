@@ -404,11 +404,9 @@ where
             "--headless" => mode = CliMode::Headless,
             "--mouse" => headless_mouse = true,
             "--overlay" => headless_overlay = true,
-            "--app-dir" => {
-                if i + 1 < items.len() {
-                    custom_app_dir = Some(PathBuf::from(&items[i + 1]));
-                    i += 1;
-                }
+            "--app-dir" if i + 1 < items.len() => {
+                custom_app_dir = Some(PathBuf::from(&items[i + 1]));
+                i += 1;
             }
             _ => {}
         }

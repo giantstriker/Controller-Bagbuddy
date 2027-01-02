@@ -275,9 +275,9 @@ pub fn pretty_key(keysym: &str) -> String {
         "numpad8" | "kp_8" => "小键盘8".to_string(),
         "numpad9" | "kp_9" => "小键盘9".to_string(),
         _ => {
-            if s.starts_with('f') && s[1..].chars().all(|c| c.is_ascii_digit()) && s.len() > 1 {
-                s.to_ascii_uppercase()
-            } else if s.len() == 1 {
+            if (s.starts_with('f') && s[1..].chars().all(|c| c.is_ascii_digit()) && s.len() > 1)
+                || s.len() == 1
+            {
                 s.to_ascii_uppercase()
             } else {
                 s

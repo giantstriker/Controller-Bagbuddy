@@ -388,8 +388,10 @@ fn feature_point_tolerance_and_presets() {
     );
 
     // 若已加载配置包含跨区链接，归一化时应自动开启 cross_region。
-    let mut reg0 = Region::default();
-    reg0.link_right = Some(1);
+    let reg0 = Region {
+        link_right: Some(1),
+        ..Default::default()
+    };
     let prof = ProfileConfig {
         layouts: vec![Layout {
             regions: vec![reg0, Region::default()],

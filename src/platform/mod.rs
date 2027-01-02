@@ -23,7 +23,7 @@ pub(crate) fn grab_arboard_image() -> Option<RgbImage> {
     }
     let rgba = img.bytes.into_owned();
     let mut rgb = Vec::with_capacity((w * h * 3) as usize);
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         rgb.push(px[0]);
         rgb.push(px[1]);
         rgb.push(px[2]);
