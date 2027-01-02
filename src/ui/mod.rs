@@ -1,6 +1,6 @@
-//! UI 模块入口：统一导出底部栏、主画布、各类弹窗与左侧控制面板四个子模块
+//! GUI submodules: bottom bar, editor canvas, dialogs, and left control panel.
 
-pub mod bottom_bar; // 底部控制栏模块（启用开关、目标分辨率预设、常用快捷键条）
-pub mod canvas; // 右侧主画布模块（截图渲染、网格区域绘制、鼠标框选/拖拽、连线箭头与取色预览）
-pub mod dialogs; // 浮动对话框与模态弹窗模块（特征色点、区域链接、全部快捷键、悬浮切换器、各类确认/输入框）
-pub mod left_panel; // 左侧配置面板模块（截图加载、界面/区域列表管理、网格参数、多游戏配置切换）
+pub mod bottom_bar;
+pub mod canvas;
+pub mod dialogs;
+pub mod left_panel;

@@ -316,6 +316,7 @@ fn feature_detect_loop(
                     snap.shared.img_size,
                 ) {
                     if chosen != snap.shared.layout_i {
+                        // 1s cooldown prevents rapid layout flapping during screen transitions.
                         cooldown_until = now + Duration::from_secs(1);
                         let _ = tx.send(WorkerEvent::FeatureSwitchLayout(chosen));
                         on_wake();
