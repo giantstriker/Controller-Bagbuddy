@@ -1,7 +1,7 @@
 //! 配置文件持久化与多游戏方案管理模块：负责目录解析、迁移旧配置及读写 JSON 档案。
 
-use crate::keys::{default_hotkeys, norm_keysym, normalize_loaded_hotkeys}; // 导入默认热键、键名规范化与旧热键迁移函数
-use crate::model::{Layout, ProfileConfig, Region}; // 导入布局、完整配置档案与区域模型
+use crate::keys::{default_hotkeys, normalize_loaded_hotkeys};
+use crate::model::{Layout, ProfileConfig};
 use serde::{Deserialize, Serialize}; // 导入 Serde 序列化与反序列化派生宏
 use std::collections::BTreeMap; // 导入有序映射表以存储快捷键配置
 use std::fs; // 导入文件系统读写模块
@@ -190,24 +190,11 @@ pub fn ensure_configs_migrated(app_dir: &Path) {
                             layouts = parsed; // 保存解析出的布局列表
                         }
                     }
-                    if let Some(hk_val) = obj.get("hotkeys") { // 尝试提取内嵌的 hotkeys 字段
+                    if let Some(hk_val) = obj.get("hotkeys") {
                         if let Ok(raw_hk) =
-                            serde_json::from_value::<BTreeMap<String, String>>(hk_val.clone()) // 反序列化快捷键表
+                            serde_json::from_value::<BTreeMap<String, String>>(hk_val.clone())
                         {
-                            let mut merged = default_hotkeys(); // 以默认热键为底表合并
-                            for (k, v) in raw_hk { // 遍历每条旧快捷键
-                                if merged.contains_key(&k) { // 仅保留受支持的动作键
-                                    merged.insert( // 写入规范化后的键名
-                                        k, // 动作键名
-                                        if v.is_empty() { // 空串代表清空
-                                            String::new() // 保持空串
-                                        } else {
-                                            norm_keysym(&v) // 标准化按键符号
-                                        },
-                                    );
-                                }
-                            }
-                            hotkeys = merged; // 用合并后的热键覆盖初值
+                            hotkeys = normalize_loaded_hotkeys(Some(&raw_hk));
                         }
                     }
                     if let Some(cr) = obj.get("cross_region").and_then(|v| v.as_bool()) { // 尝试提取跨区域开关标志
@@ -222,15 +209,8 @@ pub fn ensure_configs_migrated(app_dir: &Path) {
         }
     }
 
-    if layouts.is_empty() { // 若旧文件不存在或解析结果为空，则创建一个默认背包界面
-        layouts.push(Layout { // 构造初始默认布局
-            name: "背包".to_string(), // 默认界面名“背包”
-            switch_key: String::new(), // 默认未绑定专属切换键
-            res_w: "1920".to_string(), // 默认目标分辨率宽 1920
-            res_h: "1080".to_string(), // 默认目标分辨率高 1080
-            regions: vec![Region::default()], // 默认包含一个标准大区
-            feature_points: Vec::new(), // 默认不设特征点
-        });
+    if layouts.is_empty() {
+        layouts.push(Layout::default());
     }
 
     let profile = ProfileConfig { // 组装完整的配置档案对象

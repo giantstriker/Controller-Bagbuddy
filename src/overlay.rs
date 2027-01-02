@@ -1,6 +1,6 @@
 //! 屏幕辅助线覆盖层模块：在 Windows 上创建全屏透明、置顶、鼠标穿透的原生 GDI 覆盖窗口。
 
-use crate::model::{compute_region, Layout}; // 导入网格计算函数与背包界面模型
+use crate::model::{round3, Layout};
 
 /// 单个大区在屏幕覆盖层中的绘制几何快照。
 #[derive(Debug, Clone)] // 派生调试打印与克隆能力
@@ -24,34 +24,37 @@ pub struct OverlaySnapshot {
 impl OverlaySnapshot {
     /// 根据当前界面布局、选中大区索引与参考截图尺寸，构建屏幕坐标系下的绘制快照。
     pub fn from_layout(lay: &Layout, cur_region: usize, img_size: Option<(u32, u32)>) -> Self {
-        let (tw, th) = lay.target_resolution(); // 获取该界面配置的目标运行屏幕分辨率
-        let mut regions = Vec::with_capacity(lay.regions.len()); // 预分配与大区数量一致的绘制列表
-        for (i, reg) in lay.regions.iter().enumerate() { // 遍历界面内的每一个大区
-            let res = compute_region(reg); // 计算该大区的有效行列与单格步长
-            let (x1, y1) = lay.scale_to_screen(reg.rx1, reg.ry1, img_size); // 将左上角映射为屏幕浮点坐标
-            let (x2, y2) = lay.scale_to_screen(reg.rx2, reg.ry2, img_size); // 将右下角映射为屏幕浮点坐标
-            let mut v_lines = Vec::with_capacity(res.cols.saturating_sub(1)); // 预分配垂直内部网格线数组
-            for c in 1..res.cols { // 遍历第 1 列到第 cols-1 列的内部竖线
-                let (xx, _) = lay.scale_to_screen(reg.rx1 + c as f64 * res.step_x, reg.ry1, img_size); // 将竖线 X 位置换算至屏幕坐标
-                v_lines.push(xx.round() as i32); // 四舍五入为整数像素并保存
+        let (tw, th) = lay.target_resolution();
+        let mut regions = Vec::with_capacity(lay.regions.len());
+        for (i, reg) in lay.regions.iter().enumerate() {
+            let (cols, rows, cw, ch) = reg.cell_metrics();
+            // Match compute_region's 3-decimal step rounding so screen coordinates stay identical.
+            let step_x = round3(cw);
+            let step_y = round3(ch);
+            let (x1, y1) = lay.scale_to_screen(reg.rx1, reg.ry1, img_size);
+            let (x2, y2) = lay.scale_to_screen(reg.rx2, reg.ry2, img_size);
+            let mut v_lines = Vec::with_capacity(cols.saturating_sub(1));
+            for c in 1..cols {
+                let (xx, _) = lay.scale_to_screen(reg.rx1 + c as f64 * step_x, reg.ry1, img_size);
+                v_lines.push(xx.round() as i32);
             }
-            let mut h_lines = Vec::with_capacity(res.rows.saturating_sub(1)); // 预分配水平内部网格线数组
-            for r in 1..res.rows { // 遍历第 1 行到第 rows-1 行的内部横线
-                let (_, yy) = lay.scale_to_screen(reg.rx1, reg.ry1 + r as f64 * res.step_y, img_size); // 将横线 Y 位置换算至屏幕坐标
-                h_lines.push(yy.round() as i32); // 四舍五入为整数像素并保存
+            let mut h_lines = Vec::with_capacity(rows.saturating_sub(1));
+            for r in 1..rows {
+                let (_, yy) = lay.scale_to_screen(reg.rx1, reg.ry1 + r as f64 * step_y, img_size);
+                h_lines.push(yy.round() as i32);
             }
-            regions.push(OverlayRegionDraw { // 组装当前大区的绘制描述项
-                active: i == cur_region, // 标记是否为当前激活大区
-                x1: x1.round() as i32, // 整数左边界
-                y1: y1.round() as i32, // 整数上边界
-                x2: x2.round() as i32, // 整数右边界
-                y2: y2.round() as i32, // 整数下边界
-                v_lines, // 竖网格线列表
-                h_lines, // 横网格线列表
-                label: format!("{} / {}  {}x{}  {}×{}", lay.name, reg.name, res.cols, res.rows, tw, th), // 格式化左上角悬浮标签
+            regions.push(OverlayRegionDraw {
+                active: i == cur_region,
+                x1: x1.round() as i32,
+                y1: y1.round() as i32,
+                x2: x2.round() as i32,
+                y2: y2.round() as i32,
+                v_lines,
+                h_lines,
+                label: format!("{} / {}  {}x{}  {}×{}", lay.name, reg.name, cols, rows, tw, th),
             });
         }
-        Self { regions } // 返回包含全部大区的绘制快照
+        Self { regions }
     }
 }
 

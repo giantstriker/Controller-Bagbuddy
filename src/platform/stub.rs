@@ -45,29 +45,5 @@ pub fn is_vk_down(_vk: u16) -> bool {
 
 /// 尝试从系统剪贴板读取位图并转换为 RGB 图像。
 pub fn grab_clipboard_image() -> Result<Option<RgbImage>, String> {
-    if let Ok(mut cb) = arboard::Clipboard::new() { // 尝试打开跨平台剪贴板句柄
-        if let Ok(img) = cb.get_image() { // 尝试读取剪贴板中的 RGBA 图像数据
-            let w = img.width as u32; // 提取图像宽度并转为 u32
-            let h = img.height as u32; // 提取图像高度并转为 u32
-            if w > 0 && h > 0 { // 校验图像宽高均大于 0
-                let rgba = img.bytes.into_owned(); // 获取 RGBA 原始字节缓冲所有权
-                let mut rgb = Vec::with_capacity((w * h * 3) as usize); // 预分配紧凑的 RGB 字节缓冲区
-                for px in rgba.chunks_exact(4) { // 按每像素 4 字节（R,G,B,A）遍历
-                    rgb.push(px[0]); // 写入红色通道 R
-                    rgb.push(px[1]); // 写入绿色通道 G
-                    rgb.push(px[2]); // 写入蓝色通道 B（丢弃透明通道 A）
-                }
-                if let Some(buf) = RgbImage::from_raw(w, h, rgb) { // 使用原始 RGB 字节构建 RgbImage
-                    return Ok(Some(buf)); // 成功读取并返回图像
-                }
-            }
-        }
-    }
-    Ok(None) // 剪贴板无图像或读取失败时返回 None
-}
-
-/// 将纯文本字符串写入系统剪贴板。
-pub fn copy_text_to_clipboard(text: &str) -> Result<(), String> {
-    let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?; // 打开系统剪贴板，失败时转换错误信息
-    cb.set_text(text.to_string()).map_err(|e| e.to_string()) // 写入文本内容并返回操作结果
+    Ok(super::grab_arboard_image())
 }

@@ -278,33 +278,12 @@ fn clipboard_hdrop_first_path() -> Option<PathBuf> {
 
 /// 从剪贴板获取图片：优先读取位图数据，若无位图则尝试打开剪贴板中复制的图片文件。
 pub fn grab_clipboard_image() -> Result<Option<RgbImage>, String> {
-    if let Ok(mut cb) = arboard::Clipboard::new() { // 尝试创建跨平台剪贴板访问实例
-        if let Ok(img) = cb.get_image() { // 尝试直接读取剪贴板中的位图数据（如截图工具复制的图片）
-            let w = img.width as u32; // 读取位图宽度
-            let h = img.height as u32; // 读取位图高度
-            if w > 0 && h > 0 { // 确保尺寸合法
-                let rgba = img.bytes.into_owned(); // 获取 RGBA 像素字节所有权
-                let mut rgb = Vec::with_capacity((w * h * 3) as usize); // 预分配 RGB 像素缓冲区
-                for px in rgba.chunks_exact(4) { // 遍历每个 RGBA 像素四元组
-                    rgb.push(px[0]); // 拷贝 R 通道
-                    rgb.push(px[1]); // 拷贝 G 通道
-                    rgb.push(px[2]); // 拷贝 B 通道
-                }
-                if let Some(buf) = RgbImage::from_raw(w, h, rgb) { // 组装 RgbImage 对象
-                    return Ok(Some(buf)); // 成功返回剪贴板位图
-                }
-            }
-        }
+    if let Some(buf) = super::grab_arboard_image() {
+        return Ok(Some(buf));
     }
-    if let Some(path) = clipboard_hdrop_first_path() { // 若剪贴板无直接位图，则检查是否复制了图片文件
-        let dyn_img = image::open(&path).map_err(|e| e.to_string())?; // 尝试用 image 库解码该文件
-        return Ok(Some(dyn_img.to_rgb8())); // 转为 8 位 RGB 图像并返回
+    if let Some(path) = clipboard_hdrop_first_path() {
+        let dyn_img = image::open(&path).map_err(|e| e.to_string())?;
+        return Ok(Some(dyn_img.to_rgb8()));
     }
-    Ok(None) // 剪贴板中既无位图也无文件，返回 None
-}
-
-/// 将指定文本字符串复制到 Windows 系统剪贴板。
-pub fn copy_text_to_clipboard(text: &str) -> Result<(), String> {
-    let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?; // 打开剪贴板句柄
-    cb.set_text(text.to_string()).map_err(|e| e.to_string()) // 写入文本并返回执行结果
+    Ok(None)
 }

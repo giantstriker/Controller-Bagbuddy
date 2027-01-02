@@ -6,15 +6,15 @@ use crate::i18n::{load_ui_lang, save_ui_lang, tr, tr_fmt, UiLang};
 use crate::keys::{default_hotkeys, norm_keysym, pretty_key};
 // 导入核心网格、大区链接、布局与导航模型类型。
 use crate::model::{
-    clear_region_links as model_clear_region_links, compute_region, link_regions_auto,
-    step_navigation, Direction, Layout, ProfileConfig, Region, StepOutcome,
+    clear_region_links as model_clear_region_links, link_regions_auto, step_navigation, Direction,
+    Layout, ProfileConfig, Region, StepOutcome,
 };
 // 导入屏幕置顶辅助线快照与控制器。
 use crate::overlay::{OverlaySnapshot, ScreenOverlay};
 // 导入平台级光标移动、屏幕取色与进程优先级接口。
 use crate::platform;
 // 导入后台全局热键与特征点识别工作线程。
-use crate::workers::{BackgroundWorkers, WorkerEvent, WorkerSharedState};
+use crate::workers::{match_layout_features, BackgroundWorkers, WorkerEvent, WorkerSharedState};
 // 导入有序字典用于保存热键映射。
 use std::collections::BTreeMap;
 // 导入路径类型用于管理配置目录。
@@ -492,19 +492,9 @@ impl BagbuddyEngine {
 
     // 计算并返回当前选中格子映射后的屏幕绝对坐标（纯计算，不移动真实光标）。
     pub fn current_screen_point(&self) -> Option<(i32, i32)> {
-        // 获取当前界面与当前大区。
         let lay = self.current_layout();
         let reg = self.current_region();
-        // 计算大区内所有格子的图像坐标。
-        let res = compute_region(reg);
-        // 若大区无任何格子点则返回 None。
-        if res.points.is_empty() {
-            return None;
-        }
-        // 将当前格子索引取模防止越界。
-        let idx = self.cell_index % res.points.len();
-        let pt = res.points[idx];
-        // 将图像坐标按当前界面分辨率映射为屏幕像素坐标。
+        let pt = reg.cell_point(self.cell_index);
         Some(lay.image_to_screen(pt[0], pt[1], self.img_size))
     }
 
@@ -563,11 +553,8 @@ impl BagbuddyEngine {
 
     // 显式将系统光标平滑移动到当前选中格子，并返回目标屏幕坐标。
     pub fn move_to_current(&mut self) -> Option<(i32, i32)> {
-        // 计算当前格子映射后的屏幕坐标。
         let (sx, sy) = self.current_screen_point()?;
-        // 规范化 cell_index 以避免残留超界值。
-        let total = compute_region(self.current_region()).points.len().max(1);
-        self.cell_index %= total;
+        self.cell_index %= self.current_region().cell_count();
         // 调用平台层平滑光标滑移接口。
         platform::send_cursor(sx, sy);
         // 若辅助线处于开启状态但未激活移鼠，确保覆盖层保持置顶。
@@ -657,45 +644,7 @@ impl BagbuddyEngine {
 
     // 执行单次屏幕特征点色值检测；若命中某个界面则自动切换并返回该界面索引。
     pub fn detect_layout_once(&mut self) -> Option<usize> {
-        // 收集所有特征点全部在容差内匹配的界面索引。
-        let mut matches = Vec::new();
-        for (i, lay) in self.layouts.iter().enumerate() {
-            // 跳过未配置特征点的界面。
-            if lay.feature_points.is_empty() {
-                continue;
-            }
-            // 判断该界面所有特征点是否均匹配当前屏幕像素颜色。
-            let mut all_match = true;
-            for fp in &lay.feature_points {
-                // 将图像特征坐标映射到屏幕像素坐标。
-                let (sx, sy) = lay.image_to_screen(fp.x, fp.y, self.img_size);
-                // 采样屏幕像素 RGB；若平台不支持或采样失败则判定不匹配。
-                let Some(rgb) = platform::sample_screen_rgb(sx, sy) else {
-                    all_match = false;
-                    break;
-                };
-                // 校验 RGB 是否落在容差范围内。
-                if !fp.matches_rgb(rgb) {
-                    all_match = false;
-                    break;
-                }
-            }
-            // 全部点命中则记录该界面索引。
-            if all_match {
-                matches.push(i);
-            }
-        }
-        // 没有任何界面匹配时返回 None。
-        if matches.is_empty() {
-            return None;
-        }
-        // 若当前界面就在命中列表里，则优先保持当前界面避免抖动；否则取第一个命中界面。
-        let chosen = if matches.contains(&self.layout_i) {
-            self.layout_i
-        } else {
-            matches[0]
-        };
-        // 若命中了不同于当前的界面，则执行切换并触发特征命中回调。
+        let chosen = match_layout_features(&self.layouts, self.layout_i, self.img_size)?;
         if chosen != self.layout_i {
             let name = self.layouts[chosen].name.clone();
             self.switch_layout(chosen);
@@ -705,7 +654,6 @@ impl BagbuddyEngine {
             let msg = tr_fmt(self.ui_lang, "fp_match", &[("name", &name)]);
             self.emit_status(msg);
         }
-        // 返回最终命中的界面索引。
         Some(chosen)
     }
 

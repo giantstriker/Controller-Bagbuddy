@@ -210,6 +210,36 @@ impl Region {
             || self.link_down.is_some() // 或下链接
     }
 
+    pub fn cell_metrics(&self) -> (usize, usize, f64, f64) {
+        let cols = self.cols.max(1);
+        let rows = self.rows.max(1);
+        let box_w = self.rx2 - self.rx1;
+        let box_h = self.ry2 - self.ry1;
+        let cw = parse_pos_float(&self.cell_w).unwrap_or_else(|| box_w / cols as f64);
+        let ch = parse_pos_float(&self.cell_h).unwrap_or_else(|| box_h / rows as f64);
+        (cols, rows, cw, ch)
+    }
+
+    pub fn cell_count(&self) -> usize {
+        self.cols.max(1) * self.rows.max(1)
+    }
+
+    pub fn cell_point(&self, idx: usize) -> [f64; 2] {
+        let (cols, rows, cw, ch) = self.cell_metrics();
+        let wrapped = idx % (cols * rows);
+        let r = wrapped / cols;
+        let c = wrapped % cols;
+        let (x, y) = if self.origin == "topleft" {
+            (self.rx1 + c as f64 * cw, self.ry1 + r as f64 * ch)
+        } else {
+            (
+                self.rx1 + c as f64 * cw + cw / 2.0,
+                self.ry1 + r as f64 * ch + ch / 2.0,
+            )
+        };
+        [round2(x), round2(y)]
+    }
+
     /// 根据当前外框矩形尺寸和行列数，自动重新计算并回填 `cell_w` 与 `cell_h` 字段。
     pub fn auto_fill_cell_size(&mut self) {
         let cols = self.cols.max(1) as f64; // 保证列数至少为 1 防止除零
@@ -439,43 +469,38 @@ pub fn parse_pos_float(s: &str) -> Option<f64> {
 
 /// 根据大区定义计算完整的网格格子坐标列表与几何参数。
 pub fn compute_region(reg: &Region) -> GridResult {
-    let cols = reg.cols.max(1); // 确保列数至少为 1
-    let rows = reg.rows.max(1); // 确保行数至少为 1
-    let box_w = reg.rx2 - reg.rx1; // 计算大区外框宽度
-    let box_h = reg.ry2 - reg.ry1; // 计算大区外框高度
-    let cw = parse_pos_float(&reg.cell_w).unwrap_or_else(|| box_w / cols as f64); // 优先使用手动格子宽，否则按外框均分
-    let ch = parse_pos_float(&reg.cell_h).unwrap_or_else(|| box_h / rows as f64); // 优先使用手动格子高，否则按外框均分
+    let (cols, rows, cw, ch) = reg.cell_metrics();
 
-    let mut points = Vec::with_capacity(cols * rows); // 预分配所有格子的坐标向量容量
-    for r in 0..rows { // 外层按行遍历（从上到下）
-        for c in 0..cols { // 内层按列遍历（从左到右）
-            let (x, y) = if reg.origin == "topleft" { // 判断光标落点基准模式
-                (reg.rx1 + c as f64 * cw, reg.ry1 + r as f64 * ch) // 左上角模式：落在格子左上顶点
+    let mut points = Vec::with_capacity(cols * rows);
+    for r in 0..rows {
+        for c in 0..cols {
+            let (x, y) = if reg.origin == "topleft" {
+                (reg.rx1 + c as f64 * cw, reg.ry1 + r as f64 * ch)
             } else {
                 (
-                    reg.rx1 + c as f64 * cw + cw / 2.0, // 中心模式：水平偏移半格宽度
-                    reg.ry1 + r as f64 * ch + ch / 2.0, // 中心模式：垂直偏移半格高度
+                    reg.rx1 + c as f64 * cw + cw / 2.0,
+                    reg.ry1 + r as f64 * ch + ch / 2.0,
                 )
             };
-            points.push([round2(x), round2(y)]); // 坐标保留 2 位小数后追加至点集
+            points.push([round2(x), round2(y)]);
         }
     }
-    GridResult { // 汇总并返回网格计算结果
-        name: reg.name.clone(), // 复制大区名称
-        region: [ // 记录四舍五入后的外框边界数组
-            round2(reg.rx1), // 左边界
-            round2(reg.ry1), // 上边界
-            round2(reg.rx2), // 右边界
-            round2(reg.ry2), // 下边界
+    GridResult {
+        name: reg.name.clone(),
+        region: [
+            round2(reg.rx1),
+            round2(reg.ry1),
+            round2(reg.rx2),
+            round2(reg.ry2),
         ],
-        cols, // 列数
-        rows, // 行数
-        cell_w: round3(cw), // 保留 3 位小数的单格宽
-        cell_h: round3(ch), // 保留 3 位小数的单格高
-        step_x: round3(cw), // 水平步长
-        step_y: round3(ch), // 垂直步长
-        origin: reg.origin.clone(), // 复制落点基准模式
-        points, // 全部格子坐标点数组
+        cols,
+        rows,
+        cell_w: round3(cw),
+        cell_h: round3(ch),
+        step_x: round3(cw),
+        step_y: round3(ch),
+        origin: reg.origin.clone(),
+        points,
     }
 }
 
@@ -621,109 +646,94 @@ pub enum StepOutcome {
 
 /// 纯函数网格步进导航引擎：计算在 `(dcol, drow)` 增量移动后的目标大区与目标格子索引。
 pub fn step_navigation(
-    regions: &[Region], // 当前界面的全部大区切片
-    cur: usize, // 当前所在大区索引
-    cell_index: usize, // 当前选中的行优先格子索引
-    cross_region: bool, // 是否启用跨区域跳转模式
-    dcol: isize, // 水平列步进增量（-1 左移，+1 右移，0 不变）
-    drow: isize, // 垂直行步进增量（-1 上移，+1 下移，0 不变）
+    regions: &[Region],
+    cur: usize,
+    cell_index: usize,
+    cross_region: bool,
+    dcol: isize,
+    drow: isize,
 ) -> StepOutcome {
-    let Some(reg) = regions.get(cur) else { // 获取当前大区引用
-        return StepOutcome::Empty; // 索引越界直接返回 Empty
+    let Some(reg) = regions.get(cur) else {
+        return StepOutcome::Empty;
     };
-    let res = compute_region(reg); // 计算当前大区的网格行列与格子列表
-    if res.points.is_empty() { // 防御性校验格子总数非空
-        return StepOutcome::Empty; // 无格子可移动返回 Empty
-    }
-    let cols = res.cols; // 当前大区列数
-    let rows = res.rows; // 当前大区行数
-    let idx = cell_index % res.points.len(); // 对当前索引取模防止外部传入越界值
-    let row = idx / cols; // 反推当前所在行号（0-based）
-    let col = idx % cols; // 反推当前所在列号（0-based）
+    let cols = reg.cols.max(1);
+    let rows = reg.rows.max(1);
+    let idx = cell_index % (cols * rows);
+    let row = idx / cols;
+    let col = idx % cols;
 
-    let ncol = col as isize + dcol; // 计算移动后的候选列号（可能为负或超出 cols）
-    let nrow = row as isize + drow; // 计算移动后的候选行号（可能为负或超出 rows）
+    let ncol = col as isize + dcol;
+    let nrow = row as isize + drow;
 
-    let edge_dir = if dcol != 0 && (ncol < 0 || ncol >= cols as isize) { // 检测是否发生水平越界
-        Some(if ncol >= cols as isize { // 超过最右列表示向右越界
-            Direction::Right // 越界方向：右
+    let edge_dir = if dcol != 0 && (ncol < 0 || ncol >= cols as isize) {
+        Some(if ncol >= cols as isize {
+            Direction::Right
         } else {
-            Direction::Left // 小于 0 表示向左越界
+            Direction::Left
         })
-    } else if drow != 0 && (nrow < 0 || nrow >= rows as isize) { // 检测是否发生垂直越界
-        Some(if nrow >= rows as isize { // 超过最底行表示向下越界
-            Direction::Down // 越界方向：下
+    } else if drow != 0 && (nrow < 0 || nrow >= rows as isize) {
+        Some(if nrow >= rows as isize {
+            Direction::Down
         } else {
-            Direction::Up // 小于 0 表示向上越界
+            Direction::Up
         })
     } else {
-        None // 未越界，仍在当前大区内部移动
+        None
     };
 
-    if let Some(dir) = edge_dir { // 若本次移动触碰并越过了当前大区边缘
-        if cross_region { // 开启跨区域模式时：尝试寻找该方向上最近的已链接邻居
-            let mut cands: Vec<(f64, usize)> = Vec::new(); // 候选列表：(中心欧氏距离平方, 邻居大区索引)
-            let (ax, ay) = reg.center(); // 获取当前大区中心坐标
-            for j in linked_neighbor_indices(regions, cur) { // 遍历当前大区的全部有效链接邻居
-                if direction_by_centers(reg, &regions[j]) == dir { // 筛选出几何方位与越界方向一致的邻居
-                    let (bx, by) = regions[j].center(); // 获取候选邻居中心坐标
-                    let dist = (bx - ax).powi(2) + (by - ay).powi(2); // 计算中心距离平方（无需开方即可比较远近）
-                    cands.push((dist, j)); // 加入候选集合
+    if let Some(dir) = edge_dir {
+        if cross_region {
+            let mut cands: Vec<(f64, usize)> = Vec::new();
+            let (ax, ay) = reg.center();
+            for j in linked_neighbor_indices(regions, cur) {
+                if direction_by_centers(reg, &regions[j]) == dir {
+                    let (bx, by) = regions[j].center();
+                    let dist = (bx - ax).powi(2) + (by - ay).powi(2);
+                    cands.push((dist, j));
                 }
             }
-            if !cands.is_empty() { // 若该方向存在至少一个可跳转的链接大区
-                cands.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1))); // 按距离从近到远排序，距离相等按索引升序
-                let target_idx = cands[0].1; // 选定最近的邻居大区作为跳转目标
-                let tres = compute_region(&regions[target_idx]); // 计算目标大区的网格行列信息
-                if tres.points.is_empty() { // 防御性处理空目标大区
-                    return StepOutcome::Moved { // 切换至目标大区的第 0 格
-                        region_idx: target_idx, // 目标大区索引
-                        cell_index: 0, // 默认首格
-                        switched_region: true, // 标记发生了跨区切换
-                    };
-                }
-                let tcols = tres.cols; // 目标大区列数
-                let trows = tres.rows; // 目标大区行数
-                let new_cell = match dir.opposite_place() { // 根据进入边缘对齐原行号或列号计算目标格子索引
-                    "left" => { // 从左侧进入：保持相近行号并落于第 0 列
-                        let r = row.min(trows - 1); // 行号不超过目标大区最大行
-                        r * tcols // 计算对应行首格索引
+            if !cands.is_empty() {
+                cands.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+                let target_idx = cands[0].1;
+                let tcols = regions[target_idx].cols.max(1);
+                let trows = regions[target_idx].rows.max(1);
+                let new_cell = match dir.opposite_place() {
+                    "left" => {
+                        let r = row.min(trows - 1);
+                        r * tcols
                     }
-                    "right" => { // 从右侧进入：保持相近行号并落于最后一列
-                        let r = row.min(trows - 1); // 行号不超过目标大区最大行
-                        r * tcols + (tcols - 1) // 计算对应行末格索引
+                    "right" => {
+                        let r = row.min(trows - 1);
+                        r * tcols + (tcols - 1)
                     }
-                    "top" => { // 从顶边进入：保持相近列号并落于第 0 行
-                        let c = col.min(tcols - 1); // 列号不超过目标大区最大列
-                        c // 第 0 行索引即列号本身
+                    "top" => col.min(tcols - 1),
+                    "bottom" => {
+                        let c = col.min(tcols - 1);
+                        (trows - 1) * tcols + c
                     }
-                    "bottom" => { // 从底边进入：保持相近列号并落于最后一行
-                        let c = col.min(tcols - 1); // 列号不超过目标大区最大列
-                        (trows - 1) * tcols + c // 计算最底行对应列的索引
-                    }
-                    _ => 0, // 兜底返回首格
+                    _ => 0,
                 };
-                return StepOutcome::Moved { // 返回跨区跳转成功结果
-                    region_idx: target_idx, // 新大区索引
-                    cell_index: new_cell, // 新大区内的落点格子索引
-                    switched_region: true, // 标记本次移动切换了大区
+                return StepOutcome::Moved {
+                    region_idx: target_idx,
+                    cell_index: new_cell,
+                    switched_region: true,
                 };
             }
-            return StepOutcome::BlockedAtEdge; // 跨区开启但该方向无邻居链接时停留在边缘
-        } else { // 未开启跨区域模式：在当前大区内部按环绕（wrap-around）规则回卷
-            let wrapped_col = ncol.rem_euclid(cols as isize) as usize; // 使用欧几里得取模实现负数安全列环绕
-            let wrapped_row = nrow.rem_euclid(rows as isize) as usize; // 使用欧几里得取模实现负数安全行环绕
-            return StepOutcome::Moved { // 返回区内环绕移动结果
-                region_idx: cur, // 大区索引不变
-                cell_index: wrapped_row * cols + wrapped_col, // 计算环绕后的行优先格子索引
-                switched_region: false, // 未切换大区
+            return StepOutcome::BlockedAtEdge;
+        } else {
+            let wrapped_col = ncol.rem_euclid(cols as isize) as usize;
+            let wrapped_row = nrow.rem_euclid(rows as isize) as usize;
+            return StepOutcome::Moved {
+                region_idx: cur,
+                cell_index: wrapped_row * cols + wrapped_col,
+                switched_region: false,
             };
         }
     }
 
-    StepOutcome::Moved { // 普通区内移动（未越界）
-        region_idx: cur, // 保持在当前大区
-        cell_index: (nrow as usize) * cols + (ncol as usize), // 计算目标格子行优先索引
-        switched_region: false, // 未切换大区
+    StepOutcome::Moved {
+        region_idx: cur,
+        cell_index: (nrow as usize) * cols + (ncol as usize),
+        switched_region: false,
     }
 }
